@@ -1316,6 +1316,9 @@ function renderSummaryDailyItems(cache, y, m){
       '<p class="caption" style="margin-bottom:10px">日付を選ぶと、その日の製番・作業内容ごとの合計時間（全作業者分）を表示します。雑用その他は、手入力の内容がある場合は内容ごとに分けて、ない場合はまとめて集計します。</p>' +
       '<div class="day-grid">' + dowRow + cells + '</div>' +
       detailHtml +
+      '<div class="btn-row" style="margin-top:12px">' +
+        '<button class="btn" data-act="export-dailyitems">日別製番別集計をCSV出力</button>' +
+      '</div>' +
     '</div>'
   );
 }
@@ -1369,6 +1372,21 @@ function doExport(kind){
       rows.push([code, workItemLabel(code).replace(code+' ',''), fmtHour(totals[code])]);
     });
     filename = '製番別集計_'+y+pad2(m)+'.csv';
+  } else if (kind === 'dailyitems'){
+    rows = [['日付','曜日','製番','名称','手入力内容','合計時間(h)']];
+    var monthTotal = 0;
+    var dimAll = daysInMonth(y,m);
+    for (var dd=1; dd<=dimAll; dd++){
+      var dateStr = ymd(y,m,dd);
+      computeDayItemBreakdown(cache, dd).forEach(function(g){
+        monthTotal += g.hours;
+        var wi = state.workItems.find(function(x){ return x.code===g.code; });
+        rows.push([dateStr, DOW_LABELS[dowOf(dateStr)], g.code, wi ? wi.name : '', g.note, fmtHour(g.hours)]);
+      });
+    }
+    rows.push([]);
+    rows.push(['合計','','','','',fmtHour(monthTotal)]);
+    filename = '日別製番別集計_'+y+pad2(m)+'.csv';
   }
   try {
     downloadCsv(filename, toCsv(rows));
@@ -3344,7 +3362,7 @@ function bindSummaryView(){
     refreshSummary();
   });
 
-  [['export-calendar','calendar'],['export-cutoff','cutoff'],['export-daily','daily'],['export-items','items']].forEach(function(pair){
+  [['export-calendar','calendar'],['export-cutoff','cutoff'],['export-daily','daily'],['export-items','items'],['export-dailyitems','dailyitems']].forEach(function(pair){
     var el = document.querySelector('[data-act="'+pair[0]+'"]');
     if (el) el.addEventListener('click', function(){ doExport(pair[1]); });
   });
