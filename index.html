@@ -1419,6 +1419,8 @@ function exportDailyDetailExcel(cache, y, m){
     // 列幅は固定(A4縦・67%で横に改ページが入らない幅)。製番・作業内容が長い場合はセル内で折り返す
     ws._fixedColumnWidths = true;
     ws._rowHeight = DAILY_DETAIL_ROW_HEIGHT; // 共通処理の既定の行の高さ(18)で上書きしない
+    // ExcelJSの既定値(55)のままだとExcelで行の高さが指定どおりにならないことがあるため、Excel標準の値にする
+    ws.properties.dyDescent = 0.25;
     ws.columns = [{width:12},{width:6},{width:6},{width:7},{width:7},{width:7},{width:7},{width:10},{width:7},{width:8},{width:36},{width:10}];
     applyDailyDetailPrintSetup(ws);
 
