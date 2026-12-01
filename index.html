@@ -1416,7 +1416,10 @@ function exportDailyDetailExcel(cache, y, m){
     usedNames[sheetName] = true;
 
     var ws = wb.addWorksheet(sheetName);
-    ws.columns = [{width:12},{width:8},{width:8},{width:8},{width:8},{width:8},{width:8},{width:10},{width:8},{width:10},{width:30},{width:10}];
+    // 列幅は固定(A4縦・67%で横に改ページが入らない幅)。製番・作業内容が長い場合はセル内で折り返す
+    ws._fixedColumnWidths = true;
+    ws.columns = [{width:12},{width:6},{width:6},{width:7},{width:7},{width:7},{width:7},{width:10},{width:7},{width:8},{width:36},{width:10}];
+    applyDailyDetailPrintSetup(ws);
 
     ws.mergeCells(1,1,1,12);
     ws.getCell(1,1).value = (w.name||'')+'さん　'+y+'年'+m+'月　日別明細';
@@ -1440,10 +1443,45 @@ function exportDailyDetailExcel(cache, y, m){
         fmtHour(day.overtime), fmtHour(day.holidayWork), displayTotal(dateStr,day,total), itemsText, fmtHour(day.travel)
       ];
     }
+
+    // 一番下の行: 月の縦集計
+    var c = cache.calendar[w.id] || computeCalendarMonth(doc, y, m);
+    r++;
+    ws.getRow(r).values = [
+      '月合計', '', '',
+      fmtHour(c.sums.paidLeave), fmtHour(c.sums.late), fmtHour(c.sums.earlyLeave), fmtHour(c.sums.absence),
+      fmtHour(c.sums.overtime), fmtHour(c.sums.holidayWork), fmtHour(c.workHours), '', fmtHour(c.sums.travel)
+    ];
+    ws.mergeCells(r,1,r,3);
+    ws.getRow(r).font = {bold:true};
+    headerFill(ws, r, 1, r, 12);
+
     applyBorder(ws, headerRowIdx, 1, r, 12);
+
+    // 全行の高さ32・上下中央揃え、製番・作業内容は折り返し
+    for (var rr=1; rr<=r; rr++){
+      var row = ws.getRow(rr);
+      row.height = DAILY_DETAIL_ROW_HEIGHT;
+      for (var cc=1; cc<=12; cc++){
+        ws.getCell(rr,cc).alignment = {vertical:'middle', wrapText: cc===11};
+      }
+    }
+    ws.pageSetup.printArea = 'A1:L' + r;
   });
 
   downloadWorkbook(wb, '日別明細_'+y+pad2(m)+'.xlsx');
+}
+// 日別明細の印刷設定: A4・縦向き・67%(1か月分＋月合計が1ページに収まる)
+var DAILY_DETAIL_ROW_HEIGHT = 32;
+function applyDailyDetailPrintSetup(ws){
+  ws.pageSetup = Object.assign(ws.pageSetup || {}, {
+    paperSize: 9,              // A4
+    orientation: 'portrait',   // 縦向き
+    scale: 67,                 // 縮小67%
+    fitToPage: false,          // 「ページに合わせる」は使わない
+    horizontalCentered: true,
+    margins: {left:0.4, right:0.4, top:0.5, bottom:0.5, header:0.2, footer:0.2}
+  });
 }
 
 /* ================= TRAVEL EXPENSE (旅費交通費精算) ================= */
@@ -1832,7 +1870,7 @@ function formatSheetLayout(ws){
   var colWidths = {};
   for (var r=1; r<=ws.rowCount; r++){
     var row = ws.getRow(r);
-    row.height = EXCEL_ROW_HEIGHT;
+    if (!row.height) row.height = EXCEL_ROW_HEIGHT; // 個別に高さを指定した行(タイトル行など)はそのまま
     row.eachCell({includeEmpty:false}, function(cell, c){
       if (cell.isMerged) return; // 結合セル(タイトル行など)は列幅の計算に含めない
       var lines = excelCellText(cell).split('\n');
@@ -1843,9 +1881,19 @@ function formatSheetLayout(ws){
       colWidths[c] = Math.max(colWidths[c] || 0, w);
     });
   }
+  if (ws._fixedColumnWidths) return; // 印刷レイアウトに合わせて列幅を固定したシート(日別明細)は広げない
   Object.keys(colWidths).forEach(function(c){
     var col = ws.getColumn(Number(c));
     col.width = Math.max(col.width || 0, colWidths[c]);
+  });
+}
+// 旅費交通費精算の印刷設定: A4・横向き・倍率(既定100%)
+function applyTravelPrintSetup(ws, scale){
+  ws.pageSetup = Object.assign(ws.pageSetup || {}, {
+    paperSize: 9,             // A4
+    orientation: 'landscape', // 横向き
+    scale: scale || 100,      // 倍率(月単位85%、現場単位100%)
+    fitToPage: false          // 「ページに合わせる」は使わない
   });
 }
 function downloadWorkbook(wb, filename){
@@ -1875,10 +1923,12 @@ function exportTravelExcel(){
 
   var wb = new ExcelJS.Workbook();
   var ws = wb.addWorksheet(y+'年'+m+'月');
+  applyTravelPrintSetup(ws, 85);
   ws.columns = [{width:12},{width:22},{width:20},{width:22},{width:18},{width:24},{width:12},{width:16}];
 
   ws.mergeCells(1,1,1,8);
   ws.getCell(1,1).value = m+'月分 旅費交通費精算書';
+  ws.getRow(1).height = 40;
   ws.getCell(1,1).font = {bold:true, size:14};
 
   ws.getCell(2,1).value = '担当者名'; ws.getCell(2,1).font = {bold:true};
@@ -2470,10 +2520,12 @@ function exportTravelSiteExcel(){
 
   var wb = new ExcelJS.Workbook();
   var ws = wb.addWorksheet('現場単位');
+  applyTravelPrintSetup(ws);
   ws.columns = [{width:14},{width:20},{width:14},{width:14},{width:14},{width:20}];
 
   ws.mergeCells(1,1,1,6);
   ws.getCell(1,1).value = '旅費交通費仮払金精算書';
+  ws.getRow(1).height = 40;
   ws.getCell(1,1).font = {bold:true, size:14};
 
   ws.getCell(2,1).value = '精算者名'; ws.getCell(2,1).font = {bold:true};
