@@ -1461,7 +1461,7 @@ function exportDailyDetailExcel(cache, y, m){
 
     applyBorder(ws, headerRowIdx, 1, r, 12);
 
-    // 全行の高さ32・上下中央揃え、製番・作業内容は折り返し
+    // 全行の高さ(Excel表示で約32)・上下中央揃え、製番・作業内容は折り返し
     for (var rr=1; rr<=r; rr++){
       var row = ws.getRow(rr);
       row.height = DAILY_DETAIL_ROW_HEIGHT;
@@ -1475,7 +1475,9 @@ function exportDailyDetailExcel(cache, y, m){
   downloadWorkbook(wb, '日別明細_'+y+pad2(m)+'.xlsx');
 }
 // 日別明細の印刷設定: A4・縦向き・67%(1か月分＋月合計が1ページに収まる)
-var DAILY_DETAIL_ROW_HEIGHT = 32;
+// 行の高さ: 社内のExcelではファイルに書いた値の約2/3で表示されるため(48→約32)、48を書き込む。
+// Excel以外のソフトで開くと高さ48のまま扱われ、1ページに収まらない場合がある
+var DAILY_DETAIL_ROW_HEIGHT = 48;
 function applyDailyDetailPrintSetup(ws){
   ws.pageSetup = Object.assign(ws.pageSetup || {}, {
     paperSize: 9,              // A4
