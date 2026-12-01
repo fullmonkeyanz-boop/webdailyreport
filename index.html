@@ -1418,6 +1418,7 @@ function exportDailyDetailExcel(cache, y, m){
     var ws = wb.addWorksheet(sheetName);
     // 列幅は固定(A4縦・67%で横に改ページが入らない幅)。製番・作業内容が長い場合はセル内で折り返す
     ws._fixedColumnWidths = true;
+    ws._rowHeight = DAILY_DETAIL_ROW_HEIGHT; // 共通処理の既定の行の高さ(18)で上書きしない
     ws.columns = [{width:12},{width:6},{width:6},{width:7},{width:7},{width:7},{width:7},{width:10},{width:7},{width:8},{width:36},{width:10}];
     applyDailyDetailPrintSetup(ws);
 
@@ -1866,11 +1867,12 @@ function excelCellText(cell){
   return String(v);
 }
 function formatSheetLayout(ws){
-  ws.properties.defaultRowHeight = EXCEL_ROW_HEIGHT;
+  var baseHeight = ws._rowHeight || EXCEL_ROW_HEIGHT;
+  ws.properties.defaultRowHeight = baseHeight;
   var colWidths = {};
   for (var r=1; r<=ws.rowCount; r++){
     var row = ws.getRow(r);
-    if (!row.height) row.height = EXCEL_ROW_HEIGHT; // 個別に高さを指定した行(タイトル行など)はそのまま
+    if (!row.height) row.height = baseHeight; // 個別に高さを指定した行(タイトル行など)はそのまま
     row.eachCell({includeEmpty:false}, function(cell, c){
       if (cell.isMerged) return; // 結合セル(タイトル行など)は列幅の計算に含めない
       var lines = excelCellText(cell).split('\n');
