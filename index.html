@@ -1638,7 +1638,7 @@ function renderTravelMonthlyView(){
 
   var rowsHtml = rows.length ? rows.map(function(r){
     var mealAmt = travelRowMealAmount(r);
-    var mealNote = mealAmt ? ('　（うち昼食・夕食代補助：¥'+mealAmt.toLocaleString()+'／'+(r.mealArea==='out'?'県外':'県内')+(r.mealDinner?'＋夕食':'')+'）') : '';
+    var mealNote = mealAmt ? ('　（うち昼食・夕食代補助：¥'+mealAmt.toLocaleString()+'／'+(r.mealArea==='out'?'県外・離島':'県内')+(r.mealDinner?'＋夕食':'')+'）') : '';
     return (
       '<div class="travel-row">' +
         '<div class="trow-top"><span>'+escapeHtml(r.date||'')+'</span><span class="trow-amount">¥'+travelRowTotal(r).toLocaleString()+'</span></div>' +
@@ -1682,7 +1682,7 @@ function renderTravelMonthlyView(){
             '<label>昼食・夕食代補助（上記の作業者×各補助額で自動計算）</label>' +
             '<div class="check-grid">' +
               '<label class="check-item"><input type="radio" name="tMealArea" value="in"'+(mealAreaIn?' checked':'')+'>県内（¥'+TRAVEL_LUNCH_IN+'）</label>' +
-              '<label class="check-item"><input type="radio" name="tMealArea" value="out"'+(mealAreaOut?' checked':'')+'>県外（¥'+TRAVEL_LUNCH_OUT+'）</label>' +
+              '<label class="check-item"><input type="radio" name="tMealArea" value="out"'+(mealAreaOut?' checked':'')+'>県外・離島（¥'+TRAVEL_LUNCH_OUT+'）</label>' +
             '</div>' +
             '<div class="check-grid" style="margin-top:8px"><label class="check-item"><input type="checkbox" id="tMealDinner"'+(mealDinner?' checked':'')+'>宿泊して夕食代補助（＋¥'+TRAVEL_DINNER+'）を追加する</label></div>' +
           '</div>' +
@@ -2272,7 +2272,7 @@ function renderTravelSiteAllowances(){
     return (
       '<div class="travel-row">' +
         '<div class="trow-top"><span>'+escapeHtml(r.date||'')+'　'+escapeHtml((r.workers||[]).join('／'))+'</span><span class="trow-amount">¥'+amt.toLocaleString()+'</span></div>' +
-        '<div class="trow-sub">区分：'+(r.area==='out'?('県外（昼食¥'+TRAVEL_LUNCH_OUT+'）'):('県内（昼食¥'+TRAVEL_LUNCH_IN+'）'))+(r.dinner?('　＋夕食補助¥'+TRAVEL_DINNER+'（宿泊）'):'')+'（'+(r.workers||[]).length+'名）'+(num(r.extra)?('　＋追加費用¥'+num(r.extra).toLocaleString()):'')+'</div>' +
+        '<div class="trow-sub">区分：'+(r.area==='out'?('県外・離島（昼食¥'+TRAVEL_LUNCH_OUT+'）'):('県内（昼食¥'+TRAVEL_LUNCH_IN+'）'))+(r.dinner?('　＋夕食補助¥'+TRAVEL_DINNER+'（宿泊）'):'')+'（'+(r.workers||[]).length+'名）'+(num(r.extra)?('　＋追加費用¥'+num(r.extra).toLocaleString()):'')+'</div>' +
         '<div class="trow-btns">' +
           '<button class="btn btn-sm" data-tsaedit="'+r.id+'">編集</button>' +
           '<button class="btn btn-sm btn-danger" data-tsadel="'+r.id+'">削除</button>' +
@@ -2290,7 +2290,7 @@ function renderTravelSiteAllowances(){
   return (
     '<div class="panel">' +
       '<div class="panel-head"><h2>昼食・夕食代補助</h2></div>' +
-      '<p class="caption" style="margin-bottom:10px">県内は昼食代補助¥'+TRAVEL_LUNCH_IN+'、県外は¥'+TRAVEL_LUNCH_OUT+'。宿泊して夕食が必要な場合は夕食代補助¥'+TRAVEL_DINNER+'を追加します。金額はチェックした作業者の人数×各補助額に、必要に応じて追加費用を加えた金額です。</p>' +
+      '<p class="caption" style="margin-bottom:10px">県内は昼食代補助¥'+TRAVEL_LUNCH_IN+'、県外・離島は¥'+TRAVEL_LUNCH_OUT+'。宿泊して夕食が必要な場合は夕食代補助¥'+TRAVEL_DINNER+'を追加します。金額はチェックした作業者の人数×各補助額に、必要に応じて追加費用を加えた金額です。</p>' +
       '<div class="stack" style="gap:8px">'+rowsHtml+'</div>' +
       '<hr class="divider" style="margin:12px 0">' +
       '<div class="stack" style="gap:10px">' +
@@ -2298,7 +2298,7 @@ function renderTravelSiteAllowances(){
         '<div class="field"><label>作業者（複数選択可）</label><div class="check-grid">'+workerChecks+'</div></div>' +
         '<div class="field"><label>区分</label><div class="check-grid">' +
           '<label class="check-item"><input type="radio" name="tsaArea" value="in"'+(areaIn?' checked':'')+'>県内（¥'+TRAVEL_LUNCH_IN+'）</label>' +
-          '<label class="check-item"><input type="radio" name="tsaArea" value="out"'+(areaOut?' checked':'')+'>県外（¥'+TRAVEL_LUNCH_OUT+'）</label>' +
+          '<label class="check-item"><input type="radio" name="tsaArea" value="out"'+(areaOut?' checked':'')+'>県外・離島（¥'+TRAVEL_LUNCH_OUT+'）</label>' +
         '</div></div>' +
         '<div class="field"><label>追加費用（任意）</label><input type="text" inputmode="numeric" class="num-input" id="tsaExtra" value="'+formatYenInputValue(editRow?editRow.extra:0)+'" placeholder="¥0"></div>' +
         '<div class="field"><div class="check-grid"><label class="check-item"><input type="checkbox" id="tsaDinner"'+(editRow&&editRow.dinner?' checked':'')+'>宿泊して夕食代補助（＋¥'+TRAVEL_DINNER+'）を追加する</label></div></div>' +
@@ -2591,7 +2591,7 @@ function exportTravelSiteExcel(){
   headerFill(ws, r, 1, r, 6);
   state.travelSiteAllowances.forEach(function(row){
     r++;
-    ws.getRow(r).values = [row.date||'', (row.workers||[]).join('／'), row.area==='out'?'県外':'県内', row.dinner?'あり':'', num(row.extra)||'', travelAllowanceAmount(row)];
+    ws.getRow(r).values = [row.date||'', (row.workers||[]).join('／'), row.area==='out'?'県外・離島':'県内', row.dinner?'あり':'', num(row.extra)||'', travelAllowanceAmount(row)];
   });
   applyBorder(ws, allowHeaderRow, 1, r, 6);
   r++;
