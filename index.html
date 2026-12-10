@@ -3730,7 +3730,7 @@ state.photoSettings = JSON.parse(JSON.stringify(SEED_PHOTO_SETTINGS));
 state.photo = {
   seiban: (function(){ try { return localStorage.getItem('kintai_photo_seiban') || ''; } catch(e){ return ''; } })(),
   photographer: (function(){ try { return localStorage.getItem('kintai_photo_worker') || ''; } catch(e){ return ''; } })(),
-  mode: 'check',      // 'check' = チェックで選んで撮影 / 'ocr' = 黒板から読み取り
+  mode: 'ocr',        // 'ocr' = 黒板から読み取り(初期) / 'check' = 工程を選んで撮影
   group: '戸当り',
   product: '',
   checked: {},        // 工程名 -> true
@@ -3865,10 +3865,11 @@ function photoCall(payload){
 }
 function photoUpload(opt){
   // opt: {file, buf, date, group, product, process, angleOf}
-  var it = photoItem(state.photo.seiban) || {};
+  var seiban = opt.seiban || state.photo.seiban;
+  var it = photoItem(seiban) || {};
   return photoCall({
     action: 'upload',
-    seiban: state.photo.seiban,
+    seiban: seiban,
     contractor: it.contractor || '',
     name: it.name || '',
     group: opt.group,
@@ -3880,7 +3881,7 @@ function photoUpload(opt){
     mime: opt.file.type || 'image/jpeg',
     data: photoToBase64(opt.buf)
   }).then(function(j){
-    if (opt.group === 'その他' && opt.product) photoRememberProduct(opt.product);
+    if (opt.group === 'その他' && opt.product) photoRememberProductFor(seiban, opt.product);
     return j;
   });
 }
@@ -3891,6 +3892,28 @@ function photoRememberProduct(name){
   if (list.indexOf(name) !== -1) return;
   list.push(name);
   state.db.collection('workItems').doc(it.id).update({photoProducts: list});
+}
+
+/* --- 黒板の工事名から製番を推定(製番マスターの名称と照合) --- */
+function photoGuessSeiban(text){
+  var t = photoNorm(text);
+  if (!t) return '';
+  var best = '', bestScore = 0, second = 0;
+  photoItems().forEach(function(it){
+    var n = photoNorm(it.name);
+    if (n.length < 2) return;
+    var score;
+    if (t.indexOf(n) !== -1) score = 1;
+    else {
+      var hit = 0, tot = 0;
+      for (var i=0; i<n.length-1; i++){ tot++; if (t.indexOf(n.substr(i,2)) !== -1) hit++; }
+      score = tot ? hit/tot : 0;
+    }
+    if (score > bestScore){ second = bestScore; bestScore = score; best = it.code; }
+    else if (score > second) second = score;
+  });
+  // 読み違いを少し許す(半分以上一致)。ただし他の工事と紛らわしいときは選ばない
+  return (bestScore >= 0.5 && bestScore - second >= 0.2) ? best : '';
 }
 
 /* --- 黒板の文字から振り分け先を推定 --- */
@@ -4000,7 +4023,7 @@ function renderPhotoView(){
   }
 
   // 工事(製番)
-  var opts = '<option value="">（製番を選択）</option>' + items.map(function(it){
+  var opts = '<option value="">'+(P.mode==='ocr' ? '（未選択：黒板の工事名から判断）' : '（製番を選択）')+'</option>' + items.map(function(it){
     return '<option value="'+escapeHtml(it.code)+'"'+(it.code===P.seiban?' selected':'')+'>'+escapeHtml(it.code+'　'+(it.name||''))+'</option>';
   }).join('');
   var cur = photoItem(P.seiban);
@@ -4019,14 +4042,17 @@ function renderPhotoView(){
     })() +
     (cur ? '<div class="caption" style="margin-top:8px;font-size:13px">工事名：<b>'+escapeHtml(cur.name||'')+'</b><br>請負会社：<b>'+escapeHtml(cur.contractor||'－')+'</b></div>' : '') +
     '<div class="btn-row" style="margin-top:12px">' +
-      '<button class="btn '+(P.mode==='check'?'btn-primary':'')+'" style="flex:1" data-photo-mode="check">工程を選んで撮影</button>' +
       '<button class="btn '+(P.mode==='ocr'?'btn-primary':'')+'" style="flex:1" data-photo-mode="ocr">黒板から読み取り</button>' +
+      '<button class="btn '+(P.mode==='check'?'btn-primary':'')+'" style="flex:1" data-photo-mode="check">工程を選んで撮影</button>' +
     '</div>' +
   '</div>';
 
-  if (!cur){ return html + renderPhotoRecords() + '</div>'; }
-  html += renderPhotoDone();
-  html += (P.mode === 'check') ? renderPhotoCheck(cur) : renderPhotoOcr(cur);
+  if (cur) html += renderPhotoDone();
+  if (P.mode === 'check'){
+    html += cur ? renderPhotoCheck(cur) : '<div class="panel"><p class="caption" style="color:var(--red)">工程を選んで撮影するときは、製番を選んでください。</p></div>';
+  } else {
+    html += renderPhotoOcr(cur);
+  }
   if (P.progress) html += '<div class="panel"><p class="caption">'+escapeHtml(P.progress)+'</p></div>';
   html += renderPhotoRecords();
   return html + '</div>';
@@ -4089,9 +4115,12 @@ function renderPhotoOcr(cur){
     var status = r.status === 'reading' ? '<span class="chip chip-muted">読取中…</span>'
       : r.status === 'saved' ? '<span class="chip chip-green">保存済 '+escapeHtml(r.savedName||'')+'</span>'
       : r.status === 'error' ? '<span class="chip chip-red">'+escapeHtml(r.error||'エラー')+'</span>'
-      : (r.group && r.process && (r.group!=='その他' || r.product)) ? '<span class="chip chip-accent">振り分け先OK</span>'
+      : (r.seiban && r.group && r.process && (r.group!=='その他' || r.product)) ? '<span class="chip chip-accent">振り分け先OK</span>'
       : '<span class="chip chip-amber">未振り分け</span>';
     var locked = (r.status === 'saved' || P.busy) ? ' disabled' : '';
+    var sOpts = '<option value="">（未選択）</option>' + photoItems().map(function(it){
+      return '<option value="'+escapeHtml(it.code)+'"'+(it.code===r.seiban?' selected':'')+'>'+escapeHtml(it.code+'　'+(it.name||''))+'</option>';
+    }).join('');
     return '<div class="travel-row">' +
       '<div style="display:flex;gap:10px;align-items:flex-start">' +
         '<img src="'+r.thumb+'" style="width:96px;height:72px;object-fit:cover;border-radius:6px;flex-shrink:0">' +
@@ -4100,6 +4129,7 @@ function renderPhotoOcr(cur){
           '<div class="trow-sub" style="white-space:pre-wrap;max-height:4.8em;overflow:auto">'+escapeHtml(r.text || (r.status==='reading'?'':'（読み取れた文字なし）'))+'</div>' +
         '</div>' +
       '</div>' +
+      '<div class="field"><label>製番（工事）</label><select data-ocr-seiban="'+i+'"'+locked+'>'+sOpts+'</select></div>' +
       '<div class="field-row">' +
         '<div class="field"><label>製品のグループ</label><select data-ocr-group="'+i+'"'+locked+'>'+gOpts+'</select></div>' +
         '<div class="field"><label>工程</label><select data-ocr-proc="'+i+'"'+locked+'>'+pOpts+'</select></div>' +
@@ -4108,9 +4138,9 @@ function renderPhotoOcr(cur){
       (i > 0 ? '<label class="check-item"><input type="checkbox" data-ocr-angle="'+i+'"'+(r.angle?' checked':'')+locked+'>ひとつ前の写真の別アングルとして保存</label>' : '') +
     '</div>';
   }).join('');
-  var ready = P.rows.filter(function(r){ return (r.status==='ready' || r.status==='error') && r.group && r.process && (r.group!=='その他'||r.product); }).length;
+  var ready = P.rows.filter(function(r){ return (r.status==='ready' || r.status==='error') && r.seiban && r.group && r.process && (r.group!=='その他'||r.product); }).length;
   return '<div class="panel">' +
-    '<p class="caption" style="margin-bottom:10px">CALSモードで撮った写真を選ぶと、黒板の文字を読み取って製品のグループと工程を自動で選びます。内容を確認してから送信してください。写真の原本は加工せずにそのまま保存します。</p>' +
+    '<p class="caption" style="margin-bottom:10px">黒板の文字を読み取って、製番（工事名から判断。上で製番を選んでいればその製番）・製品のグループ・工程を自動で選びます。内容を確認してから送信してください。写真の原本は加工せずにそのまま保存します。</p>' +
     '<div class="btn-row">' +
       '<label class="btn btn-primary" style="flex:1">📷 撮影して読み取り<input type="file" accept="image/*" capture="environment" hidden id="photoOcrShot"'+(P.busy?' disabled':'')+'></label>' +
       '<label class="btn" style="flex:1">🖼 写真を選ぶ（複数可）<input type="file" accept="image/*" multiple hidden id="photoOcrFiles"'+(P.busy?' disabled':'')+'></label>' +
@@ -4129,7 +4159,8 @@ function bindPhotoView(){
   var P = state.photo;
   var sel = document.getElementById('photoSeiban');
   if (sel) sel.addEventListener('change', function(){
-    P.seiban = sel.value; P.sent = {}; P.last = {}; P.restoredFor = false;
+    P.seiban = sel.value; P.sent = {}; P.last = {};
+    if (P.seiban) P.rows.forEach(function(r){ if (r.status!=='saved' && !r.seiban) r.seiban = P.seiban; });
     try { localStorage.setItem('kintai_photo_seiban', P.seiban); } catch(e){}
     render();
   });
@@ -4191,6 +4222,9 @@ function bindPhotoView(){
   if (rr) rr.addEventListener('click', function(){
     P.rows.forEach(function(r){ if (r.status==='ready' && !r.ocrDone) r.status = 'reading'; });
     photoOcrRun();
+  });
+  document.querySelectorAll('[data-ocr-seiban]').forEach(function(el){
+    el.addEventListener('change', function(){ P.rows[+el.getAttribute('data-ocr-seiban')].seiban = el.value; render(); });
   });
   document.querySelectorAll('[data-ocr-group]').forEach(function(el){
     el.addEventListener('change', function(){
@@ -4385,13 +4419,14 @@ function renderPhotoRecords(){
   if (!P.recordsLoaded){ photoLoadRecords(); return ''; }
   var all = P.records || [];
   if (!all.length) return '';
-  var list = P.recordsAll ? all : all.filter(function(r){ return r.seiban === P.seiban; });
+  var showAll = P.recordsAll || !P.seiban;
+  var list = showAll ? all : all.filter(function(r){ return r.seiban === P.seiban; });
   var pend = all.filter(function(r){ return r.status === 'pending'; }).length;
   var unsorted = all.filter(function(r){ return r.status === 'unsorted'; }).length;
   // 製番 > 製品のグループ > 工程 ごとにまとめる
   var groups = {}, order = [];
   list.forEach(function(r){
-    var g = (P.recordsAll ? r.seiban + '　' : '') + (r.status==='unsorted' ? '未振り分け（黒板から読み取りで保存してください）' : (r.group === 'その他' ? 'その他_' + r.product : r.group) + ' ／ ' + r.process);
+    var g = (showAll ? (r.seiban || '製番未定') + '　' : '') + (r.status==='unsorted' ? '未振り分け（黒板から読み取りで保存してください）' : (r.group === 'その他' ? 'その他_' + r.product : r.group) + ' ／ ' + r.process);
     if (!groups[g]){ groups[g] = []; order.push(g); }
     groups[g].push(r);
   });
@@ -4450,6 +4485,7 @@ function photoOcrAdd(files, fromCamera){
   if (fromCamera && !photoCheckReady()) return;
   var jobs = files.map(function(f){
     var r = {file:f, buf:null, thumb:URL.createObjectURL(f), date:'', text:'', group:'', process:'', product:'', angle:false, status:'reading', ocrDone:false};
+    r.seiban = P.seiban;
     P.rows.push(r);
     if (!fromCamera) return Promise.resolve();
     // 撮影した写真は、読み取り前にまず端末へ保管(電波が無くても失われない)
@@ -4485,6 +4521,7 @@ function photoOcrRun(){
     r.text = (j.text || '').trim();
     var g = photoGuess(r.text);
     r.group = g.group; r.process = g.process;
+    if (!r.seiban) r.seiban = photoGuessSeiban(r.text);
     r.ocrDone = true;
     r.status = 'ready';
   }).catch(function(e){
@@ -4498,11 +4535,11 @@ function photoRestoreUnsorted(){
   var P = state.photo;
   var have = {};
   P.rows.forEach(function(r){ if (r.recId) have[r.recId] = true; });
-  var add = (P.records||[]).filter(function(rec){ return rec.status==='unsorted' && rec.buf && !have[rec.id] && rec.seiban===P.seiban; });
+  var add = (P.records||[]).filter(function(rec){ return rec.status==='unsorted' && rec.buf && !have[rec.id]; });
   if (!add.length) return;
   add.forEach(function(rec){
     var blob = new Blob([rec.buf], {type: rec.mime||'image/jpeg'});
-    P.rows.push({file:blob, buf:rec.buf, thumb:URL.createObjectURL(blob), date:rec.date, text:'', group:'', process:'', product:'',
+    P.rows.push({file:blob, buf:rec.buf, thumb:URL.createObjectURL(blob), date:rec.date, text:'', group:'', process:'', product:'', seiban: rec.seiban || P.seiban,
       angle:false, status: navigator.onLine ? 'reading' : 'ready', recId: rec.id});
   });
   photoOcrRun();
@@ -4518,22 +4555,22 @@ function photoOcrSend(){
     if (i >= P.rows.length){ P.busy = false; P.progress = ''; render(); return; }
     var r = P.rows[i];
     var idx = i;
-    var ok = (r.status==='ready' || r.status==='error') && r.group && r.process && (r.group!=='その他'||r.product);
+    var ok = (r.status==='ready' || r.status==='error') && r.seiban && r.group && r.process && (r.group!=='その他'||r.product);
     if (!ok){ i++; next(); return; }
     var prev = P.rows[idx-1];
     var angleOf = '';
-    if (r.angle && prev && prev.savedBase && prev.group===r.group && prev.process===r.process) angleOf = prev.savedBase;
+    if (r.angle && prev && prev.savedBase && prev.seiban===r.seiban && prev.group===r.group && prev.process===r.process) angleOf = prev.savedBase;
     P.progress = (idx+1) + '枚目を送信中…';
     render();
-    photoUpload({file:r.file, buf:r.buf, date:r.date, group:r.group, product:r.product, process:r.process, angleOf:angleOf})
+    photoUpload({seiban:r.seiban, file:r.file, buf:r.buf, date:r.date, group:r.group, product:r.product, process:r.process, angleOf:angleOf})
       .then(function(j){
         var existing = r.recId && (P.records||[]).find(function(x){ return x.id===r.recId; });
         if (existing){
-          Object.assign(existing, {status:'sent', buf:null, group:r.group, product:r.product, process:r.process, savedName:j.name, savedBase: angleOf || j.base});
+          Object.assign(existing, {status:'sent', buf:null, seiban:r.seiban, group:r.group, product:r.product, process:r.process, savedName:j.name, savedBase: angleOf || j.base});
           photoDbPut(existing).catch(function(){});
         } else photoMakeThumb(r.file).then(function(thumb){
           var rec = {id: photoNewId(), createdAt: Date.now(),
-            seiban: P.seiban, group: r.group, product: r.product, process: r.process, date: r.date,
+            seiban: r.seiban, group: r.group, product: r.product, process: r.process, date: r.date,
             initial: photoInitialOf(P.photographer), status:'sent', buf:null, thumb: thumb, savedName: j.name, savedBase: angleOf || j.base};
           P.records = (P.records||[]).concat([rec]);
           return photoDbPut(rec);
