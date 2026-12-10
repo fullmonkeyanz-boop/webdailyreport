@@ -3850,7 +3850,9 @@ function photoOcrCopy(file, buf){
 }
 
 /* --- 保存用スクリプト(Apps Script)との通信 --- */
-function photoCall(payload){
+var PHOTO_GAS_VERSION = 7; // koutei-shashin.gs の VERSION と合わせる
+var PHOTO_GAS_OLD_MSG = '保存用スクリプト(Apps Script)が古いままです。最新の koutei-shashin.gs を貼り付けて、「デプロイを管理」→ 編集 → バージョン「新バージョン」でデプロイし直してください';
+function photoCallRaw(payload){
   var s = state.photoSettings;
   if (!s.gasUrl){ return Promise.reject(new Error('マスター＞工程写真で保存用スクリプトのURLを設定してください')); }
   payload.token = s.token || '';
@@ -3859,9 +3861,19 @@ function photoCall(payload){
     .then(function(t){
       var j;
       try { j = JSON.parse(t); } catch(e){ throw new Error('保存用スクリプトの応答が読めません'); }
+      if (!(j.version >= PHOTO_GAS_VERSION)){ state.photo.gasVersionOk = false; throw new Error(PHOTO_GAS_OLD_MSG); }
       if (!j.ok) throw new Error(j.error === 'auth' ? '合言葉(トークン)が違います' : (j.error || '保存に失敗しました'));
       return j;
     });
+}
+// 保存の前に、スクリプトが最新かを一度だけ確かめる(古いスクリプトで違う形式に保存されるのを防ぐ)
+function photoCall(payload){
+  var P = state.photo;
+  if (P.gasVersionOk === true || payload.action === 'version' || payload.action === 'ping') return photoCallRaw(payload);
+  return photoCallRaw({action:'version'}).then(function(){
+    P.gasVersionOk = true;
+    return photoCallRaw(payload);
+  });
 }
 function photoUpload(opt){
   // opt: {file, buf, date, group, product, process, angleOf}
@@ -3939,7 +3951,31 @@ function photoGuess(text){
   if (t.indexOf('戸当') !== -1) group = '戸当り';
   else if (t.indexOf('扉体') !== -1 || t.indexOf('扉') !== -1) group = '扉体';
   var proc = group ? hit(group) : (hit('扉体') || hit('その他'));
+  if (!proc){
+    // 工程リストに無いときは、黒板の「工程」欄の文字から拾う
+    proc = photoExtractProcess(text);
+    if (proc && !group && /材料|部品/.test(proc)) group = '材料部品';
+  }
   return {group: group, process: proc};
+}
+// 黒板の「工程」欄から工程名を取り出す。部材名・寸法・規格・(左岸)などを除いた残りの言葉を使う
+function photoExtractProcess(text){
+  var src = String(text||'');
+  try { src = src.normalize('NFKC'); } catch(e){}
+  var lines = src.split(/\r?\n/).map(function(l){ return l.replace(/[\s　]/g,''); }).filter(Boolean);
+  // 「工程」の見出し以降(無ければ「工種」の次の行以降)を対象にする
+  var start = -1;
+  lines.forEach(function(l, i){ if (start < 0 && /^工程/.test(l)) start = i; });
+  if (start < 0) lines.forEach(function(l, i){ if (/^工種/.test(l)) start = i; });
+  var cand = (start >= 0 ? lines.slice(start) : lines).map(function(l){
+    return l
+      .replace(/^(工事名|工種|工程)/, '')
+      .replace(/[\(（\[［][^)）\]］]*[\)）\]］]?/g, '')                 // (左岸)(SS400) など
+      .replace(/(上部|下部|側部|底部)?戸当り?|扉体|左岸|右岸|中央/g, '')      // 部材名
+      .replace(/[A-Za-z0-9×xX*.\-~〜・･,、。:：\/／=＝+#№]+/g, '')        // 寸法・規格・記号
+      .replace(/[^\u3040-\u30FF\u4E00-\u9FFF々ー]/g, '');                // 日本語だけ残す
+  }).filter(function(l){ return l.length >= 2 && l.length <= 15; });
+  return cand.length ? cand[cand.length-1] : '';
 }
 
 /* --- 撮影済みの工程(Googleドライブに保存済みのもの。全員分) --- */
@@ -4132,8 +4168,11 @@ function renderPhotoOcr(cur){
       '<div class="field"><label>製番（工事）</label><select data-ocr-seiban="'+i+'"'+locked+'>'+sOpts+'</select></div>' +
       '<div class="field-row">' +
         '<div class="field"><label>製品のグループ</label><select data-ocr-group="'+i+'"'+locked+'>'+gOpts+'</select></div>' +
-        '<div class="field"><label>工程</label><select data-ocr-proc="'+i+'"'+locked+'>'+pOpts+'</select></div>' +
+        '<div class="field"><label>工程</label><input type="text" list="ocrProcList'+i+'" data-ocr-proc="'+i+'" value="'+escapeHtml(r.process||'')+'" placeholder="選ぶか入力"'+locked+'>' +
+          '<datalist id="ocrProcList'+i+'">'+procList.map(function(p){ return '<option value="'+escapeHtml(p)+'">'; }).join('')+'</datalist></div>' +
       '</div>' +
+      ((r.group && r.process && procList.indexOf(r.process) === -1 && r.status !== 'saved') ?
+        '<label class="check-item"><input type="checkbox" data-ocr-addlist="'+i+'"'+(r.addToList!==false?' checked':'')+locked+'><span class="chip chip-amber">リストに無い工程</span> 保存時に「'+escapeHtml(r.group)+'」の工程リストへ追加</label>' : '') +
       (r.group === 'その他' ? '<div class="field"><label>製品名（その他）</label><input type="text" data-ocr-product="'+i+'" value="'+escapeHtml(r.product||'')+'"'+locked+'></div>' : '') +
       '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
         (i > 0 ? '<label class="check-item" style="flex:1"><input type="checkbox" data-ocr-angle="'+i+'"'+(r.angle?' checked':'')+locked+'>ひとつ前の写真の別アングルとして保存</label>' : '<span style="flex:1"></span>') +
@@ -4257,12 +4296,15 @@ function bindPhotoView(){
     el.addEventListener('change', function(){
       var r = P.rows[+el.getAttribute('data-ocr-group')];
       r.group = el.value;
-      if (r.process && photoProcesses(r.group).indexOf(r.process) === -1) r.process = '';
       render();
     });
   });
   document.querySelectorAll('[data-ocr-proc]').forEach(function(el){
-    el.addEventListener('change', function(){ P.rows[+el.getAttribute('data-ocr-proc')].process = el.value; render(); });
+    el.addEventListener('input', function(){ P.rows[+el.getAttribute('data-ocr-proc')].process = el.value.trim(); });
+    el.addEventListener('change', function(){ P.rows[+el.getAttribute('data-ocr-proc')].process = el.value.trim(); render(); });
+  });
+  document.querySelectorAll('[data-ocr-addlist]').forEach(function(el){
+    el.addEventListener('change', function(){ P.rows[+el.getAttribute('data-ocr-addlist')].addToList = el.checked; });
   });
   document.querySelectorAll('[data-ocr-product]').forEach(function(el){
     el.addEventListener('input', function(){ P.rows[+el.getAttribute('data-ocr-product')].product = el.value.trim(); });
@@ -4573,6 +4615,25 @@ function photoRestoreUnsorted(){
   photoOcrRun();
 }
 
+// 保存できた写真のうち、リストに無い工程を工程リストへ追加する
+function photoAddNewProcesses(rows){
+  var add = {};
+  rows.forEach(function(r){
+    if (r.status !== 'saved' || r.addToList === false || !r.group || !r.process) return;
+    if (photoProcesses(r.group).indexOf(r.process) !== -1) return;
+    (add[r.group] = add[r.group] || []);
+    if (add[r.group].indexOf(r.process) === -1) add[r.group].push(r.process);
+  });
+  var groups = Object.keys(add);
+  if (!groups.length) return;
+  var procs = {};
+  PHOTO_GROUPS.forEach(function(g){ procs[g] = photoProcesses(g).slice(); });
+  groups.forEach(function(g){ procs[g] = procs[g].concat(add[g]); });
+  state.db.doc('settings/photo').set({processes: procs}, {merge:true}).then(function(){
+    toast('工程リストに追加しました：' + groups.map(function(g){ return g + '（' + add[g].join('・') + '）'; }).join('、'));
+  });
+}
+
 function photoOcrSend(){
   var P = state.photo;
   if (!photoCheckReady()) return;
@@ -4580,7 +4641,7 @@ function photoOcrSend(){
   var i = 0;
   P.busy = true;
   function next(){
-    if (i >= P.rows.length){ P.busy = false; P.progress = ''; render(); return; }
+    if (i >= P.rows.length){ P.busy = false; P.progress = ''; photoAddNewProcesses(P.rows); render(); return; }
     var r = P.rows[i];
     var idx = i;
     var ok = (r.status==='ready' || r.status==='error') && r.seiban && r.group && r.process && (r.group!=='その他'||r.product);
