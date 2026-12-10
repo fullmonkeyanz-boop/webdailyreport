@@ -4098,7 +4098,7 @@ function renderPhotoCheck(cur){
     (P.group === 'その他' ? photoProductField('photoProduct', P.product, cur) : '') +
     '<div class="field" style="margin-top:12px"><label>撮影する工程（チェックしたものが下に並びます）</label><div class="check-grid">'+checks+'</div></div>' +
   '</div>' +
-  (rows ? '<div class="panel stack">'+rows+'<p class="caption">「写真を選ぶ」で複数選ぶと、選んだ順に別々の番号で保存します。同じ対象を別の角度から撮るときは「＋別アングル」を使ってください（例：溶接_20260113_001-2_K.jpg）。</p></div>' : '');
+  (rows ? '<div class="panel stack">'+rows+'<p class="caption">「写真を選ぶ」で複数選ぶと、選んだ順に別々の番号で保存します。同じ対象を別の角度から撮るときは「＋別アングル」を使ってください（例：溶接フォルダの 20260113_001-2_K.jpg）。</p></div>' : '');
 }
 
 function renderPhotoOcr(cur){
@@ -4640,7 +4640,7 @@ function renderMasterPhoto(){
   }).join('');
   return '<div class="panel">' +
       '<div class="panel-head"><h2>撮影者の記号</h2></div>' +
-      '<p class="caption" style="margin-bottom:8px">アルファベット1〜2文字（A〜Z）。ファイル名の最後に付きます（例：溶接_20260113_001_K.jpg、溶接_20260113_001_KS.jpg）。同じ記号は重複できません。<b>空欄の人は撮影対象外</b>になり、工程写真タブの撮影者に表示されません。</p>' +
+      '<p class="caption" style="margin-bottom:8px">アルファベット1〜2文字（A〜Z）。ファイル名の最後に付きます（例：20260113_001_K.jpg、20260113_001_KS.jpg）。同じ記号は重複できません。<b>空欄の人は撮影対象外</b>になり、工程写真タブの撮影者に表示されません。</p>' +
       '<div class="stack" style="gap:0">'+wrows+'</div>' +
       '<button class="btn btn-primary" style="margin-top:12px" data-act="save-photo-initials">記号を保存</button>' +
     '</div>' +
@@ -4661,7 +4661,7 @@ function renderMasterPhoto(){
         '<button class="btn btn-primary" data-act="save-photo-gas">保存</button>' +
         '<button class="btn" data-act="test-photo-gas">接続テスト</button>' +
       '</div>' +
-      '<p class="caption" style="margin-top:8px">写真はGoogleドライブの「工程写真」フォルダに 請負会社_製番_工事名／製品のグループ／工程_撮影日_連番_撮影者.jpg で保存されます。</p>' +
+      '<p class="caption" style="margin-top:8px">写真はGoogleドライブの「工程写真」フォルダに 請負会社_製番_工事名／製品のグループ／工程／撮影日_連番_撮影者.jpg（例：20260113_001_S.jpg）で保存されます。</p>' +
     '</div>';
 }
 function bindMasterPhoto(){
