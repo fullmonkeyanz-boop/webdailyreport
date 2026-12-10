@@ -4135,7 +4135,10 @@ function renderPhotoOcr(cur){
         '<div class="field"><label>工程</label><select data-ocr-proc="'+i+'"'+locked+'>'+pOpts+'</select></div>' +
       '</div>' +
       (r.group === 'その他' ? '<div class="field"><label>製品名（その他）</label><input type="text" data-ocr-product="'+i+'" value="'+escapeHtml(r.product||'')+'"'+locked+'></div>' : '') +
-      (i > 0 ? '<label class="check-item"><input type="checkbox" data-ocr-angle="'+i+'"'+(r.angle?' checked':'')+locked+'>ひとつ前の写真の別アングルとして保存</label>' : '') +
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+        (i > 0 ? '<label class="check-item" style="flex:1"><input type="checkbox" data-ocr-angle="'+i+'"'+(r.angle?' checked':'')+locked+'>ひとつ前の写真の別アングルとして保存</label>' : '<span style="flex:1"></span>') +
+        (r.status === 'saved' ? '' : '<button class="btn btn-sm btn-danger" data-ocr-del="'+i+'"'+((P.busy||r.status==='reading')?' disabled':'')+'>この写真を削除</button>') +
+      '</div>' +
     '</div>';
   }).join('');
   var ready = P.rows.filter(function(r){ return (r.status==='ready' || r.status==='error') && r.seiban && r.group && r.process && (r.group!=='その他'||r.product); }).length;
@@ -4223,6 +4226,30 @@ function bindPhotoView(){
     P.rows.forEach(function(r){ if (r.status==='ready' && !r.ocrDone) r.status = 'reading'; });
     photoOcrRun();
   });
+  document.querySelectorAll('[data-ocr-del]').forEach(function(el){
+    el.addEventListener('click', function(){
+      var r = P.rows[+el.getAttribute('data-ocr-del')];
+      if (!r) return;
+      var remove = function(){
+        var idx = P.rows.indexOf(r);
+        if (idx < 0) return;
+        P.rows.splice(idx, 1);
+        // 次の写真が「別アングル」になっていたら、元が無くなるので外す
+        if (P.rows[idx] && P.rows[idx].angle) P.rows[idx].angle = false;
+        try { URL.revokeObjectURL(r.thumb); } catch(e){}
+        var done = function(){ toast('削除しました'); render(); };
+        if (r.recId){
+          P.records = (P.records||[]).filter(function(x){ return x.id !== r.recId; });
+          photoDbDelete(r.recId).then(done, done);
+        } else done();
+      };
+      if (r.recId){
+        confirmModal('この写真を削除しますか？', 'アプリで撮影した写真なので、削除すると元に戻せません（端末のアルバムにも残っていません）。', remove);
+      } else {
+        remove(); // アルバムやPCから選んだ写真は一覧から外すだけ(元の写真は残る)
+      }
+    });
+  });
   document.querySelectorAll('[data-ocr-seiban]').forEach(function(el){
     el.addEventListener('change', function(){ P.rows[+el.getAttribute('data-ocr-seiban')].seiban = el.value; render(); });
   });
@@ -4286,6 +4313,7 @@ function photoDbAll(){
     return (list||[]).sort(function(a,b){ return a.createdAt - b.createdAt; });
   });
 }
+function photoDbDelete(id){ return photoDbDo('readwrite', function(st){ st.delete(id); }); }
 function photoDbClear(){ return photoDbDo('readwrite', function(st){ st.clear(); }); }
 
 function photoLoadRecords(){
