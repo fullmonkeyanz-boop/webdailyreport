@@ -3741,6 +3741,30 @@ state.photo = {
   progress: ''
 };
 
+/* --- Wi-Fiのときだけ送る(端末ごとの設定) --- */
+function photoWifiOnly(){ try { return localStorage.getItem('kintai_photo_wifiOnly') === '1'; } catch(e){ return false; } }
+// true=Wi-Fi / false=モバイル回線 / null=判別できない(iPhoneなど)
+function photoIsWifi(){
+  var c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  if (!c || !c.type || c.type === 'unknown') return null;
+  if (c.type === 'wifi' || c.type === 'ethernet') return true;
+  if (c.type === 'cellular') return false;
+  return null;
+}
+// 自動で送ってよいか(設定オフ、またはWi-Fiと判別できたとき、または直前にWi-Fiと確認したとき)
+function photoCanAutoSend(){
+  return !photoWifiOnly() || photoIsWifi() === true || (state.photo.wifiConfirmedUntil || 0) > Date.now();
+}
+// 手で送るとき：Wi-Fiと判別できなければ確認してから実行(10分間は再確認しない)
+function photoConfirmWifi(fn){
+  if (photoCanAutoSend()){ fn(); return; }
+  var cell = photoIsWifi() === false;
+  confirmModal(cell ? 'モバイル回線につながっています' : 'Wi-Fiにつながっていますか？',
+    (cell ? 'このまま送るとスマホのデータ通信量を使います。' : 'この端末ではWi-Fiかどうかを自動で判別できません。') +
+    '<br>Wi-Fiにつながっている場合は「実行」を押してください。',
+    function(){ state.photo.wifiConfirmedUntil = Date.now() + 10*60*1000; fn(); });
+}
+
 function photoProcesses(group){
   var p = (state.photoSettings.processes || {})[group];
   return (p && p.length) ? p : (PHOTO_DEFAULT_PROCESSES[group] || []);
@@ -4076,6 +4100,16 @@ function renderPhotoView(){
       return '<div class="field" style="margin-top:10px"><label>撮影者</label><select id="photoWorker">'+wo+'</select>' +
         (list.length ? '' : '<span class="caption">撮影者がいません。マスター＞工程写真 で記号を設定してください。</span>') + '</div>';
     })() +
+    (function(){
+      var on = photoWifiOnly(), w = photoIsWifi();
+      var now = !on ? '' : (w === true ? '<span class="chip chip-green">Wi-Fi接続中：自動で送信します</span>'
+        : w === false ? '<span class="chip chip-amber">モバイル回線：送らずに保管します</span>'
+        : '<span class="chip chip-muted">Wi-Fiにつないでから「まとめて送信」を押してください</span>');
+      return '<div style="display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap">' +
+        '<button class="switch" role="switch" aria-checked="'+on+'" data-act="photo-wifi-toggle"></button>' +
+        '<span style="font-size:13px;font-weight:600">Wi-Fiのときだけ送る</span><span class="caption">（この端末の設定）</span>' + now +
+      '</div>';
+    })() +
     (cur ? '<div class="caption" style="margin-top:8px;font-size:13px">工事名：<b>'+escapeHtml(cur.name||'')+'</b><br>請負会社：<b>'+escapeHtml(cur.contractor||'－')+'</b></div>' : '') +
     '<div class="btn-row" style="margin-top:12px">' +
       '<button class="btn '+(P.mode==='ocr'?'btn-primary':'')+'" style="flex:1" data-photo-mode="ocr">黒板から読み取り</button>' +
@@ -4193,7 +4227,7 @@ function renderPhotoOcr(cur){
     '<div class="btn-row">' +
       '<button class="btn btn-primary" style="flex:2" data-act="photo-ocr-send"'+((ready&&!P.busy)?'':' disabled')+'>振り分け先OKの '+ready+' 枚を保存</button>' +
       '<button class="btn" style="flex:1" data-act="photo-ocr-clear"'+(P.busy?' disabled':'')+'>一覧をクリア</button>' +
-      (P.rows.some(function(r){ return r.status==='ready' && !r.ocrDone; }) ? '<button class="btn" style="flex:1" data-act="photo-ocr-reread">読み取りをやり直す</button>' : '') +
+      (P.rows.some(function(r){ return r.status==='ready' && !r.ocrDone; }) ? '<button class="btn" style="flex:1" data-act="photo-ocr-reread">未読み取りの写真を読み取る</button>' : '') +
     '</div></div>' : '');
 }
 
@@ -4204,6 +4238,14 @@ function bindPhotoView(){
     P.seiban = sel.value; P.sent = {}; P.last = {};
     if (P.seiban) P.rows.forEach(function(r){ if (r.status!=='saved' && !r.seiban) r.seiban = P.seiban; });
     try { localStorage.setItem('kintai_photo_seiban', P.seiban); } catch(e){}
+    render();
+  });
+  var wt = document.querySelector('[data-act="photo-wifi-toggle"]');
+  if (wt) wt.addEventListener('click', function(){
+    var on = !photoWifiOnly();
+    try { localStorage.setItem('kintai_photo_wifiOnly', on ? '1' : '0'); } catch(e){}
+    P.wifiConfirmedUntil = 0;
+    toast(on ? 'Wi-Fiのときだけ送ります（モバイル回線では端末に保管）' : '電波があればすぐ送ります');
     render();
   });
   var dr = document.querySelector('[data-act="photo-done-reload"]');
@@ -4262,8 +4304,10 @@ function bindPhotoView(){
   });
   var rr = document.querySelector('[data-act="photo-ocr-reread"]');
   if (rr) rr.addEventListener('click', function(){
-    P.rows.forEach(function(r){ if (r.status==='ready' && !r.ocrDone) r.status = 'reading'; });
-    photoOcrRun();
+    photoConfirmWifi(function(){
+      P.rows.forEach(function(r){ if (r.status==='ready' && !r.ocrDone) r.status = 'reading'; });
+      photoOcrRun();
+    });
   });
   document.querySelectorAll('[data-ocr-del]').forEach(function(el){
     el.addEventListener('click', function(){
@@ -4315,7 +4359,7 @@ function bindPhotoView(){
   });
   bindPhotoRecords();
   var sendBtn = document.querySelector('[data-act="photo-ocr-send"]');
-  if (sendBtn) sendBtn.addEventListener('click', photoOcrSend);
+  if (sendBtn) sendBtn.addEventListener('click', function(){ photoConfirmWifi(photoOcrSend); });
   var clearBtn = document.querySelector('[data-act="photo-ocr-clear"]');
   if (clearBtn) clearBtn.addEventListener('click', function(){
     P.rows.forEach(function(r){ try { URL.revokeObjectURL(r.thumb); } catch(e){} });
@@ -4363,7 +4407,7 @@ function photoLoadRecords(){
     state.photo.records = list;
     state.photo.recordsLoaded = true;
     if (state.view === 'photo') render();
-    if (navigator.onLine && list.some(function(r){ return r.status==='pending'; })) setTimeout(function(){ photoRetryPending(true); }, 1500);
+    if (navigator.onLine && photoCanAutoSend() && list.some(function(r){ return r.status==='pending'; })) setTimeout(function(){ photoRetryPending(true); }, 1500);
     return list;
   }).catch(function(){ state.photo.recordsLoaded = true; state.photo.records = []; });
 }
@@ -4440,7 +4484,20 @@ function photoRetryPending(silent){
     render();
   });
 }
-window.addEventListener('online', function(){ photoRetryPending(true); });
+window.addEventListener('online', function(){ if (photoCanAutoSend()) photoRetryPending(true); });
+(function(){
+  var c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  if (c && c.addEventListener) c.addEventListener('change', function(){
+    if (state.view === 'photo') render();
+    if (photoIsWifi() === true){
+      photoRetryPending(true);
+      if (state.photo.rows.some(function(r){ return r.status==='ready' && !r.ocrDone; })){
+        state.photo.rows.forEach(function(r){ if (r.status==='ready' && !r.ocrDone) r.status = 'reading'; });
+        photoOcrRun();
+      }
+    }
+  });
+})();
 
 // 工程を選んで撮影：まず端末に記録し、すぐ送信する(電波が無ければ未送信のまま残す)
 function photoSendSequential(files, proc, isAngle){
@@ -4469,10 +4526,12 @@ function photoSendSequential(files, proc, isAngle){
       P.records = (P.records||[]).concat([rec]);
       if (!isAngle) P.last[k] = 'local:' + rec.id;
       var hasOlderPending = P.records.some(function(r){ return r.status==='pending' && r.id!==rec.id; });
+      if (!photoCanAutoSend()){ rec.wifiWait = true; return null; }
       if (offline || hasOlderPending) return null; // 古い未送信があれば順番を守って後でまとめて送る
       return photoSendRecord(rec).catch(function(e){ offline = true; rec.error = e.message; return null; });
     }).then(function(j){
       if (j) toast('✓ ' + j.name + ' を保存しました');
+      else if (rec.wifiWait) toast('Wi-Fi待ちで端末に保管しました（未送信）');
       else toast('電波が弱いため端末に保管しました（未送信）', true);
       i++; next();
     }).catch(function(e){
@@ -4518,7 +4577,7 @@ function renderPhotoRecords(){
     '<div class="panel-head" style="margin-bottom:0"><h2>この端末の撮影記録</h2>' +
       '<label class="check-item"><input type="checkbox" id="photoRecAll"'+(P.recordsAll?' checked':'')+'>全製番</label></div>' +
     (pend ? '<div class="btn-row"><span class="chip chip-amber" style="align-self:center">未送信 '+pend+'枚</span>' +
-      '<button class="btn btn-sm btn-primary" data-act="photo-retry"'+(P.busy?' disabled':'')+'>未送信をまとめて再送</button></div>' : '') +
+      '<button class="btn btn-sm btn-primary" data-act="photo-retry"'+(P.busy?' disabled':'')+'>未送信をまとめて送信</button></div>' : '') +
     (unsorted ? '<p class="caption" style="color:var(--amber)">未振り分けの写真が '+unsorted+' 枚あります。「黒板から読み取り」を開くと一覧に戻ります。</p>' : '') +
     (body || '<p class="caption">この製番の記録はありません。</p>') +
     '<button class="btn btn-danger" data-act="photo-rec-clear"'+(P.busy?' disabled':'')+'>この端末の撮影記録を一括削除</button>' +
@@ -4530,7 +4589,7 @@ function bindPhotoRecords(){
   var all = document.getElementById('photoRecAll');
   if (all) all.addEventListener('change', function(){ P.recordsAll = all.checked; render(); });
   var rt = document.querySelector('[data-act="photo-retry"]');
-  if (rt) rt.addEventListener('click', function(){ photoRetryPending(false); });
+  if (rt) rt.addEventListener('click', function(){ photoConfirmWifi(function(){ photoRetryPending(false); }); });
   var cl = document.querySelector('[data-act="photo-rec-clear"]');
   if (cl) cl.addEventListener('click', function(){
     var pend = (P.records||[]).filter(function(r){ return r.status==='pending' || r.status==='unsorted'; }).length;
@@ -4578,6 +4637,12 @@ function photoOcrAdd(files, fromCamera){
 function photoOcrRun(){
   var P = state.photo;
   if (P.ocrRunning) return;
+  if (!photoCanAutoSend()){
+    // Wi-Fi待ち：読み取りは後で(「読み取りをやり直す」で実行)
+    P.rows.forEach(function(x){ if (x.status === 'reading') x.status = 'ready'; });
+    render();
+    return;
+  }
   var r = P.rows.find(function(x){ return x.status === 'reading'; });
   if (!r){ render(); return; }
   P.ocrRunning = true;
