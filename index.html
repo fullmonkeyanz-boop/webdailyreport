@@ -375,6 +375,8 @@ var TRAVEL_WORKERS = ['塩井','大須賀','樋笠正直','樋笠正道','樋笠
 var TRAVEL_DEFAULT_STAFF = '塩井哲也';
 var TRAVEL_SITE_WORK_CONTENT = ['撤去','組込','据付','運送','現場下見','他'];
 var TRAVEL_SITE_STAFF_OPTIONS = ['塩井','木村勲','樋笠幸三','松村'];
+// 請負会社の略称(自動の省略ルールで決まらないもの)。元の名称 → 略称
+var CONTRACTOR_ABBR_DEFAULT = {'アクアクリエイティブ':'ｱｸｱ', 'ノヴィルパブリックワークス':'ﾉｳﾞｨﾙ'};
 var TRAVEL_LUNCH_IN = 500;   // 昼食代補助・県内
 var TRAVEL_LUNCH_OUT = 1000; // 昼食代補助・県外
 var TRAVEL_DINNER = 2000;    // 夕食代補助（宿泊時）
@@ -454,7 +456,8 @@ var state = {
     summaryOptions: TRAVEL_SUMMARY_OPTIONS.slice(),
     siteStaff: TRAVEL_SITE_STAFF_OPTIONS.slice(),
     siteWorkContent: TRAVEL_SITE_WORK_CONTENT.slice(),
-    defaultStaff: TRAVEL_DEFAULT_STAFF
+    defaultStaff: TRAVEL_DEFAULT_STAFF,
+    contractorAbbr: Object.assign({}, CONTRACTOR_ABBR_DEFAULT)
   }
 };
 
@@ -679,7 +682,8 @@ function startListeners(db){
       summaryOptions: TRAVEL_SUMMARY_OPTIONS.slice(),
       siteStaff: TRAVEL_SITE_STAFF_OPTIONS.slice(),
       siteWorkContent: TRAVEL_SITE_WORK_CONTENT.slice(),
-      defaultStaff: TRAVEL_DEFAULT_STAFF
+      defaultStaff: TRAVEL_DEFAULT_STAFF,
+      contractorAbbr: Object.assign({}, CONTRACTOR_ABBR_DEFAULT)
     }, snap.exists ? snap.data() : {});
     render();
   });
@@ -1051,7 +1055,7 @@ function renderDayForm(dateStr){
 
   var itemsHtml = items.map(function(it, idx){
     var opts = '<option value="">（未選択）</option>' + itemOptions.map(function(w){
-      var label = w.code+' '+w.name+(w.contractor?'（'+w.contractor+'）':'');
+      var label = itemLabelWithContractor(w);
       return '<option value="'+w.code+'" '+(it.code===w.code?'selected':'')+'>'+escapeHtml(label)+'</option>';
     }).join('');
     var showNote = codeAllowsNote(it.code);
@@ -1556,13 +1560,72 @@ function travelRowMealAmount(row){
 function travelRowTotal(row){
   return num(row.amount) + travelRowMealAmount(row);
 }
-function distinctContractors(){
+/* ---- 請負会社名の略称 ----
+   ・法人格(株式会社・(株)・有限会社など)と、末尾の 製作所/鉄工所/建設/興業/工業/建築 を省く
+   ・カタカナは半角にする
+   ・マスター＞旅費交通費マスター「請負会社の略称」で指定した略称があればそれを優先
+   ※製番マスターの元の名称は変えない(工程写真の保存先フォルダ名などはそのまま) */
+var CONTRACTOR_SUFFIXES = ['製作所','鉄工所','建設','興業','工業','建築'];
+var KANA_HALF = (function(){
+  var full = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲンァィゥェォャュョッー・ヴ';
+  var half = ['ｱ','ｲ','ｳ','ｴ','ｵ','ｶ','ｷ','ｸ','ｹ','ｺ','ｻ','ｼ','ｽ','ｾ','ｿ','ﾀ','ﾁ','ﾂ','ﾃ','ﾄ','ﾅ','ﾆ','ﾇ','ﾈ','ﾉ','ﾊ','ﾋ','ﾌ','ﾍ','ﾎ','ﾏ','ﾐ','ﾑ','ﾒ','ﾓ','ﾔ','ﾕ','ﾖ','ﾗ','ﾘ','ﾙ','ﾚ','ﾛ','ﾜ','ｦ','ﾝ','ｧ','ｨ','ｩ','ｪ','ｫ','ｬ','ｭ','ｮ','ｯ','ｰ','･','ｳﾞ'];
+  var map = {};
+  for (var i=0;i<full.length;i++) map[full[i]] = half[i];
+  var dak = 'ガギグゲゴザジズゼゾダヂヅデドバビブベボ', dakBase = 'カキクケコサシスセソタチツテトハヒフヘホ';
+  for (var j=0;j<dak.length;j++) map[dak[j]] = map[dakBase[j]] + 'ﾞ';
+  var han = 'パピプペポ', hanBase = 'ハヒフヘホ';
+  for (var k=0;k<han.length;k++) map[han[k]] = map[hanBase[k]] + 'ﾟ';
+  return map;
+})();
+function toHalfKana(str){
+  return Array.from(String(str||'')).map(function(ch){ return KANA_HALF[ch] || ch; }).join('');
+}
+function contractorBase(raw){
+  var c = String(raw==null?'':raw);
+  try { c = c.normalize('NFKC'); } catch(e){}   // 半角カナ・全角英数をそろえる
+  c = c.replace(/[\s　]/g,'');
+  c = c.replace(/株式会社|有限会社|合同会社|合資会社|\(株\)|\(有\)|㈱|㈲/g,'');
+  return c;
+}
+function contractorAbbr(raw){
+  var abbrMap = (state.travelMaster && state.travelMaster.contractorAbbr) || {};
+  var src = String(raw==null?'':raw).trim();
+  if (!src) return '';
+  if (abbrMap[src]) return abbrMap[src];
+  var c = contractorBase(src);
+  if (abbrMap[c]) return abbrMap[c];
+  var changed = true;
+  while (changed){
+    changed = false;
+    CONTRACTOR_SUFFIXES.forEach(function(sfx){
+      if (c.length > sfx.length && c.slice(-sfx.length) === sfx){ c = c.slice(0, -sfx.length); changed = true; }
+    });
+  }
+  if (abbrMap[c]) return abbrMap[c];
+  return toHalfKana(c);
+}
+function contractorAbbrList(list){
+  var seen = {}, out = [];
+  (list||[]).forEach(function(x){
+    var a = contractorAbbr(x);
+    if (a && !seen[a]){ seen[a] = true; out.push(a); }
+  });
+  return out;
+}
+function rawContractors(){
   var seen = {}, list = [];
-  activeWorkItems().forEach(function(it){
+  state.workItems.forEach(function(it){
     var c = (it.contractor||'').trim();
     if (c && !seen[c]){ seen[c] = true; list.push(c); }
   });
   return list;
+}
+function distinctContractors(){
+  return contractorAbbrList(activeWorkItems().map(function(it){ return it.contractor; }));
+}
+function itemLabelWithContractor(it){
+  var c = contractorAbbr(it.contractor);
+  return it.code+' '+it.name+(c?'（'+c+'）':'');
 }
 function travelHeaderField(key, fallback){
   var h = state.travelHeader || {};
@@ -1621,11 +1684,11 @@ function renderTravelMonthlyView(){
   var editRow = state.travelEditId ? rows.find(function(r){ return r.id === state.travelEditId; }) : null;
 
   var itemOptionsHtml = '<option value="">（任意・選ぶと現場名/請負会社を自動入力）</option>' + activeWorkItems().map(function(it){
-    return '<option value="'+escapeHtml(it.code)+'">'+escapeHtml(it.code+' '+it.name+(it.contractor?'（'+it.contractor+'）':''))+'</option>';
+    return '<option value="'+escapeHtml(it.code)+'">'+escapeHtml(itemLabelWithContractor(it))+'</option>';
   }).join('');
 
   var contractorChecks = contractors.length ? contractors.map(function(c){
-    var checked = editRow ? (editRow.contractors||[]).indexOf(c)!==-1 : false;
+    var checked = editRow ? contractorAbbrList(editRow.contractors).indexOf(c)!==-1 : false;
     return '<label class="check-item"><input type="checkbox" data-tcheck="contractor" value="'+escapeHtml(c)+'"'+(checked?' checked':'')+'>'+escapeHtml(c)+'</label>';
   }).join('') : '<span class="caption">マスター＞作業内容(製番)で請負会社が未登録です</span>';
 
@@ -1651,7 +1714,7 @@ function renderTravelMonthlyView(){
     return (
       '<div class="travel-row">' +
         '<div class="trow-top"><span>'+escapeHtml(r.date||'')+'</span><span class="trow-amount">¥'+travelRowTotal(r).toLocaleString()+'</span></div>' +
-        '<div class="trow-sub">請負会社：'+escapeHtml((r.contractors||[]).join('／')||'－')+'</div>' +
+        '<div class="trow-sub">請負会社：'+escapeHtml(contractorAbbrList(r.contractors).join('／')||'－')+'</div>' +
         '<div class="trow-sub">現場名：'+escapeHtml(r.siteName||'－')+'</div>' +
         '<div class="trow-sub">購入品：'+escapeHtml(r.store||'－')+'　¥'+num(r.amount).toLocaleString()+'</div>' +
         '<div class="trow-sub">作業者：'+escapeHtml((r.workers||[]).join('／')||'－')+'</div>' +
@@ -1771,7 +1834,7 @@ function bindTravelMonthlyView(){
     if (siteEl) siteEl.value = it.name || '';
     if (it.contractor){
       document.querySelectorAll('input[data-tcheck="contractor"]').forEach(function(b){
-        if (b.value === it.contractor) b.checked = true;
+        if (b.value === contractorAbbr(it.contractor)) b.checked = true;
       });
     }
   });
@@ -1962,7 +2025,7 @@ function exportTravelExcel(){
   var r = headerRowIdx;
   rows.forEach(function(row){
     r++;
-    ws.getRow(r).values = [row.date||'', (row.contractors||[]).join('／'), row.siteName||'', (row.workers||[]).join('／'), row.store||'', (row.summary||[]).join('／'), num(row.amount), travelRowMealAmount(row)];
+    ws.getRow(r).values = [row.date||'', contractorAbbrList(row.contractors).join('／'), row.siteName||'', (row.workers||[]).join('／'), row.store||'', (row.summary||[]).join('／'), num(row.amount), travelRowMealAmount(row)];
   });
   applyBorder(ws, headerRowIdx, 1, r, 8);
 
@@ -2100,7 +2163,7 @@ function renderTravelSiteList(){
     return (
       '<div class="travel-row">' +
         '<div class="trow-top"><span>'+escapeHtml(period)+'</span><span class="trow-amount">¥'+num(s.total||0).toLocaleString()+'</span></div>' +
-        '<div class="trow-sub">請負会社：'+escapeHtml(s.contractor||'－')+'</div>' +
+        '<div class="trow-sub">請負会社：'+escapeHtml(contractorAbbr(s.contractor)||'－')+'</div>' +
         '<div class="trow-sub">現場名：'+escapeHtml(s.siteName||'－')+'</div>' +
         '<div class="trow-btns">' +
           '<button class="btn btn-sm" data-tsopen="'+s.id+'">開く</button>' +
@@ -2126,7 +2189,7 @@ function renderTravelSiteDetail(){
     );
   }
   var staffName = travelSiteField('staffName', '');
-  var contractor = travelSiteField('contractor','');
+  var contractor = contractorAbbr(travelSiteField('contractor',''));
   var siteName = travelSiteField('siteName','');
   var itemCode = travelSiteField('itemCode','');
   var periodFrom = travelSiteField('periodFrom','');
@@ -2137,11 +2200,12 @@ function renderTravelSiteDetail(){
   var workContent = (state.travelSiteDoc && state.travelSiteDoc.workContent) || [];
 
   var contractors = distinctContractors();
+  if (contractor && contractors.indexOf(contractor) === -1) contractors.push(contractor); // 製番マスターから消えた会社でも表示を残す
   var contractorOptionsHtml = '<option value="">（選択してください）</option>' + contractors.map(function(c){
     return '<option value="'+escapeHtml(c)+'"'+(c===contractor?' selected':'')+'>'+escapeHtml(c)+'</option>';
   }).join('');
   var itemOptionsHtml = '<option value="">（任意・選ぶと現場名/請負会社を自動入力）</option>' + activeWorkItems().map(function(it){
-    return '<option value="'+escapeHtml(it.code)+'"'+(it.code===itemCode?' selected':'')+'>'+escapeHtml(it.code+' '+it.name+(it.contractor?'（'+it.contractor+'）':''))+'</option>';
+    return '<option value="'+escapeHtml(it.code)+'"'+(it.code===itemCode?' selected':'')+'>'+escapeHtml(itemLabelWithContractor(it))+'</option>';
   }).join('');
   var workContentChecks = state.travelMaster.siteWorkContent.map(function(w){
     var checked = workContent.indexOf(w)!==-1;
@@ -2386,9 +2450,9 @@ function bindTravelSiteDetail(){
       var siteEl = document.getElementById('tsSiteName');
       if (siteEl) siteEl.value = it.name || '';
       if (it.contractor){
-        patch.contractor = it.contractor;
+        patch.contractor = contractorAbbr(it.contractor);
         var contractorSel = document.getElementById('tsContractor');
-        if (contractorSel) contractorSel.value = it.contractor;
+        if (contractorSel) contractorSel.value = patch.contractor;
       }
     }
     saveTravelSiteHeader(patch);
@@ -2552,7 +2616,7 @@ function deleteTravelSiteRow(kind, id){
 function exportTravelSiteExcel(){
   if (typeof ExcelJS === 'undefined'){ toast('Excel出力ライブラリの読み込みに失敗しました', true); return; }
   var staffName = travelSiteField('staffName', '');
-  var contractor = travelSiteField('contractor','');
+  var contractor = contractorAbbr(travelSiteField('contractor',''));
   var siteName = travelSiteField('siteName','');
   var periodFrom = travelSiteField('periodFrom','');
   var periodTo = travelSiteField('periodTo','');
@@ -2833,6 +2897,7 @@ function renderMasterTravel(){
   return (
     '<div class="stack">' +
       listSection('workers', '昼食・夕食代補助 対象作業者', '「月単位」「現場単位」共通で、昼食・夕食代補助の欄に選択肢として表示される作業者です。', '例）山田太郎') +
+      renderMasterContractorAbbr() +
       listSection('summaryOptions', '月単位・摘要の選択肢', '「明細を追加」の摘要欄で選べる選択肢です。', '例）検査') +
       listSection('siteStaff', '現場単位・精算者名の選択肢', '現場単位の精算書ヘッダーで「精算者名」に選べる氏名です。', '例）山田太郎') +
       listSection('siteWorkContent', '現場単位・作業内容の選択肢', '現場単位の精算書ヘッダーで「作業内容」に選べる選択肢です。', '例）搬入') +
@@ -2842,6 +2907,33 @@ function renderMasterTravel(){
         '<div class="field"><label>担当者名</label><input type="text" id="travelDefaultStaffInput" value="'+escapeHtml(tm.defaultStaff||'')+'"></div>' +
         '<button class="btn btn-primary" data-act="save-travel-default-staff" style="margin-top:10px">保存</button>' +
       '</div>' +
+    '</div>'
+  );
+}
+function renderMasterContractorAbbr(){
+  var abbrMap = state.travelMaster.contractorAbbr || {};
+  var raws = rawContractors();
+  var rows = raws.length ? raws.map(function(raw){
+    var custom = abbrMap[raw] || '';
+    var saved = state.travelMaster.contractorAbbr;
+    state.travelMaster.contractorAbbr = {}; // 自動ルールだけの結果を表示するため一時的に外す
+    var auto = contractorAbbr(raw);
+    state.travelMaster.contractorAbbr = saved;
+    if (!custom && abbrMap[contractorBase(raw)]) custom = abbrMap[contractorBase(raw)];
+    return (
+      '<div class="list-row" style="gap:8px">' +
+        '<span class="name" style="min-width:0;word-break:break-all">'+escapeHtml(raw)+'</span>' +
+        '<span class="caption">→</span>' +
+        '<input type="text" data-cabbr-raw="'+escapeHtml(raw)+'" value="'+escapeHtml(custom)+'" placeholder="'+escapeHtml(auto)+'" style="width:8em;padding:6px 8px;border:1px solid var(--border-strong);border-radius:var(--radius-s);background:var(--surface-2);color:var(--text)">' +
+      '</div>'
+    );
+  }).join('') : '<p class="caption">製番マスターに請負会社が登録されていません</p>';
+  return (
+    '<div class="panel">' +
+      '<div class="panel-head"><h2>請負会社の略称</h2></div>' +
+      '<p class="caption" style="margin-bottom:10px">旅費交通費精算では、請負会社名を略称で表示します。株式会社などの法人格と、末尾の「製作所・鉄工所・建設・興業・工業・建築」は自動で省き、カタカナは半角にします（例：泉興業→泉、渡辺鉄工所→渡辺）。自動の略称（入力欄の薄い文字）と違う略称にしたいときだけ入力してください（例：アクアクリエイティブ→ｱｸｱ）。製番マスターの元の名称は変わりません。</p>' +
+      '<div class="stack" style="gap:0">'+rows+'</div>' +
+      '<button class="btn btn-primary" data-act="save-contractor-abbr" style="margin-top:10px">略称を保存</button>' +
     '</div>'
   );
 }
@@ -3702,6 +3794,23 @@ function bindMasterView(){
       var patch = {}; patch[field] = cur;
       state.db.doc('settings/travelMaster').set(patch, {merge:true}).then(function(){ toast('削除しました'); });
     });
+  });
+  var saveAbbrBtn = document.querySelector('[data-act="save-contractor-abbr"]');
+  if (saveAbbrBtn) saveAbbrBtn.addEventListener('click', function(){
+    var cur = state.travelMaster.contractorAbbr || {};
+    var next = {};
+    var shown = {};
+    document.querySelectorAll('[data-cabbr-raw]').forEach(function(el){
+      var raw = el.getAttribute('data-cabbr-raw');
+      shown[raw] = true; shown[contractorBase(raw)] = true;
+      var v = (el.value||'').trim();
+      if (v) next[raw] = toHalfKana(v);
+    });
+    // 画面に出ていない会社(製番マスターから消えた会社など)の略称は残す
+    Object.keys(cur).forEach(function(k){ if (!shown[k] && next[k] === undefined) next[k] = cur[k]; });
+    // mergeFieldsでこのフィールドだけ丸ごと置き換える(空欄にした略称を消すため)
+    state.db.doc('settings/travelMaster').set({contractorAbbr: next}, {mergeFields:['contractorAbbr']}).then(function(){ toast('保存しました'); })
+      .catch(function(){ toast('保存に失敗しました', true); });
   });
   var saveDefaultStaffBtn = document.querySelector('[data-act="save-travel-default-staff"]');
   if (saveDefaultStaffBtn) saveDefaultStaffBtn.addEventListener('click', function(){
