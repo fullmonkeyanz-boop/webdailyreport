@@ -1902,6 +1902,9 @@ function deleteTravelRow(id){
   }).catch(function(){ toast('削除に失敗しました', true); });
 }
 var THIN_BORDER = {top:{style:'thin'}, left:{style:'thin'}, bottom:{style:'thin'}, right:{style:'thin'}};
+// 金額セルの表示形式(通貨・3桁カンマ)。例：¥12,345 ／ -¥1,000
+var YEN_NUMFMT = '"¥"#,##0;-"¥"#,##0';
+function yenFmt(ws, r, c){ ws.getCell(r,c).numFmt = YEN_NUMFMT; }
 function applyBorder(ws, r1, c1, r2, c2){
   for (var r=r1; r<=r2; r++){
     for (var c=c1; c<=c2; c++){
@@ -2012,9 +2015,9 @@ function exportTravelExcel(){
   ws.getCell(2,1).value = '担当者名'; ws.getCell(2,1).font = {bold:true};
   ws.getCell(2,2).value = staffName;
   ws.getCell(2,4).value = '前月仮払残金額'; ws.getCell(2,4).font = {bold:true};
-  ws.getCell(2,5).value = prevBalance;
+  ws.getCell(2,5).value = prevBalance; yenFmt(ws,2,5);
   ws.getCell(3,4).value = '今月仮払金額'; ws.getCell(3,4).font = {bold:true};
-  ws.getCell(3,5).value = advance;
+  ws.getCell(3,5).value = advance; yenFmt(ws,3,5);
   applyBorder(ws, 2, 1, 3, 5);
 
   var headerRowIdx = 5;
@@ -2026,15 +2029,16 @@ function exportTravelExcel(){
   rows.forEach(function(row){
     r++;
     ws.getRow(r).values = [row.date||'', contractorAbbrList(row.contractors).join('／'), row.siteName||'', (row.workers||[]).join('／'), row.store||'', (row.summary||[]).join('／'), num(row.amount), travelRowMealAmount(row)];
+    yenFmt(ws,r,7); yenFmt(ws,r,8);
   });
   applyBorder(ws, headerRowIdx, 1, r, 8);
 
   var totalsRow1 = r + 2;
   ws.getCell(totalsRow1,7).value = '今月計'; ws.getCell(totalsRow1,7).font = {bold:true};
-  ws.getCell(totalsRow1,8).value = total;
+  ws.getCell(totalsRow1,8).value = total; yenFmt(ws,totalsRow1,8);
   var totalsRow2 = totalsRow1 + 1;
   ws.getCell(totalsRow2,7).value = '次月繰越金額'; ws.getCell(totalsRow2,7).font = {bold:true};
-  ws.getCell(totalsRow2,8).value = carry;
+  ws.getCell(totalsRow2,8).value = carry; yenFmt(ws,totalsRow2,8);
   applyBorder(ws, totalsRow1, 7, totalsRow2, 8);
 
   downloadWorkbook(wb, '旅費交通費精算_'+y+pad2(m)+'.xlsx');
@@ -2662,11 +2666,13 @@ function exportTravelSiteExcel(){
   state.travelSiteAllowances.forEach(function(row){
     r++;
     ws.getRow(r).values = [row.date||'', (row.workers||[]).join('／'), row.area==='out'?'県外・離島':'県内', row.dinner?'あり':'', num(row.extra)||'', travelAllowanceAmount(row)];
+    yenFmt(ws,r,5); yenFmt(ws,r,6);
   });
   applyBorder(ws, allowHeaderRow, 1, r, 6);
   r++;
   ws.getCell(r,5).value = '補助計'; ws.getCell(r,5).font = {bold:true};
-  ws.getCell(r,6).value = totals.allowanceTotal;
+  ws.getCell(r,6).value = totals.allowanceTotal; yenFmt(ws,r,6);
+  applyBorder(ws, r, 5, r, 6);
 
   r += 2;
   ws.getCell(r,1).value = '■フェリー代・宿泊費他'; ws.getCell(r,1).font = {bold:true};
@@ -2676,9 +2682,9 @@ function exportTravelSiteExcel(){
   ws.getRow(r).font = {bold:true};
   headerFill(ws, r, 1, r, 2);
   r++;
-  ws.getRow(r).values = ['フェリー代', totals.ferryTotal];
+  ws.getRow(r).values = ['フェリー代', totals.ferryTotal]; yenFmt(ws,r,2);
   r++;
-  ws.getRow(r).values = ['宿泊費他', totals.lodgingTotal];
+  ws.getRow(r).values = ['宿泊費他', totals.lodgingTotal]; yenFmt(ws,r,2);
   applyBorder(ws, flHeaderRow, 1, r, 2);
 
   r += 2;
@@ -2691,11 +2697,13 @@ function exportTravelSiteExcel(){
   state.travelSitePurchases.forEach(function(row){
     r++;
     ws.getRow(r).values = [row.date||'', row.store||'', num(row.amount), row.note||''];
+    yenFmt(ws,r,3);
   });
   applyBorder(ws, purchaseHeaderRow, 1, r, 4);
   r++;
-  ws.getCell(r,3).value = '購入品計'; ws.getCell(r,3).font = {bold:true};
-  ws.getCell(r,4).value = totals.purchaseTotal;
+  ws.getCell(r,2).value = '購入品計'; ws.getCell(r,2).font = {bold:true};
+  ws.getCell(r,3).value = totals.purchaseTotal; yenFmt(ws,r,3);
+  applyBorder(ws, r, 2, r, 3);
 
   r += 2;
   ws.getCell(r,1).value = '■接待'; ws.getCell(r,1).font = {bold:true};
@@ -2707,22 +2715,24 @@ function exportTravelSiteExcel(){
   state.travelSiteHospitality.forEach(function(row){
     r++;
     ws.getRow(r).values = [row.date||'', row.store||'', num(row.amount), row.note||''];
+    yenFmt(ws,r,3);
   });
   applyBorder(ws, hospHeaderRow, 1, r, 4);
   r++;
-  ws.getCell(r,3).value = '接待計'; ws.getCell(r,3).font = {bold:true};
-  ws.getCell(r,4).value = totals.hospitalityTotal;
+  ws.getCell(r,2).value = '接待計'; ws.getCell(r,2).font = {bold:true};
+  ws.getCell(r,3).value = totals.hospitalityTotal; yenFmt(ws,r,3);
+  applyBorder(ws, r, 2, r, 3);
 
   r += 2;
   var summaryStart = r;
   ws.getCell(r,4).value = '総額'; ws.getCell(r,4).font = {bold:true};
-  ws.getCell(r,5).value = totals.total;
+  ws.getCell(r,5).value = totals.total; yenFmt(ws,r,5);
   r++;
   ws.getCell(r,4).value = '仮払金'; ws.getCell(r,4).font = {bold:true};
-  ws.getCell(r,5).value = advanceAmount;
+  ws.getCell(r,5).value = advanceAmount; yenFmt(ws,r,5);
   r++;
   ws.getCell(r,4).value = diff<0?'追加精算':'払戻金'; ws.getCell(r,4).font = {bold:true};
-  ws.getCell(r,5).value = Math.abs(diff);
+  ws.getCell(r,5).value = Math.abs(diff); yenFmt(ws,r,5);
   applyBorder(ws, summaryStart, 4, r, 5);
 
   var fname = '旅費交通費仮払精算_'+(periodFrom||'').replace(/-/g,'')+'_'+(siteName||'現場').replace(/[\\\/:*?"<>|]/g,'');
