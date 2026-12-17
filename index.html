@@ -607,7 +607,6 @@ function sha256Hex(text){
 }
 
 /* ================= db bootstrap ================= */
-var SEED_WORKERS = ['木村秀美','三好','松村','塩井','大須賀','矢嶋','樋笠正直','樋笠正道','樋笠幸三','木村勲','佐々木'];
 var SEED_ITEMS = [{code:'1',name:'工務一般'},{code:'0',name:'雑用その他'},{code:'00',name:'前山'}];
 
 function initDb(){
@@ -647,20 +646,19 @@ function startListeners(db){
     render();
   }, function(){ state.accessDoc = null; render(); });
 
+  // 作業者の初期データ自動登録は廃止した。電波が弱いときなどにFirestoreが
+  // 「ローカルキャッシュ上は0件」というスナップショットを先に返すことがあり、
+  // それを「DBが空」と誤認して初期作業者を add() し直し、作業者が二重登録される原因になっていた。
+  // 作業者の追加はマスター画面から行う。
   db.collection('workers').orderBy('order').onSnapshot(function(snap){
-    if (snap.empty && snap.docs.length===0 && !state._seededWorkers){
-      state._seededWorkers = true;
-      SEED_WORKERS.forEach(function(name,i){
-        db.collection('workers').add({name:name, order:i, active:true});
-      });
-    }
     state.workers = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); });
     state.ready = true;
     render();
   }, function(){ state.ready = true; render(); });
 
   db.collection('workItems').orderBy('order').onSnapshot(function(snap){
-    if (snap.empty && snap.docs.length===0 && !state._seededItems){
+    // サーバーから取得した結果で本当に0件のときだけ初期登録する(キャッシュ由来の0件では登録しない)
+    if (snap.empty && !snap.metadata.fromCache && !state._seededItems){
       state._seededItems = true;
       SEED_ITEMS.forEach(function(it,i){
         db.collection('workItems').doc(it.code).set({code:it.code, name:it.name, order:i, active:true});
