@@ -447,6 +447,9 @@ var state = {
   travelSiteHospitalityUnsub: null,
   travelSiteAllowances: [],
   travelSiteAllowancesUnsub: null,
+  travelSiteExtras: [],        // フェリー代・宿泊費他 [{id,kind:'ferry'|'lodging',amount,createdAt}]
+  travelSiteExtrasUnsub: null,
+  travelSiteEditExtraId: null,
   travelSiteEditPurchaseId: null,
   travelSiteEditHospitalityId: null,
   travelSiteEditAllowanceId: null,
@@ -607,6 +610,7 @@ function sha256Hex(text){
 }
 
 /* ================= db bootstrap ================= */
+var SEED_WORKERS = ['木村秀美','三好','松村','塩井','大須賀','矢嶋','樋笠正直','樋笠正道','樋笠幸三','木村勲','佐々木'];
 var SEED_ITEMS = [{code:'1',name:'工務一般'},{code:'0',name:'雑用その他'},{code:'00',name:'前山'}];
 
 function initDb(){
@@ -646,19 +650,20 @@ function startListeners(db){
     render();
   }, function(){ state.accessDoc = null; render(); });
 
-  // 作業者の初期データ自動登録は廃止した。電波が弱いときなどにFirestoreが
-  // 「ローカルキャッシュ上は0件」というスナップショットを先に返すことがあり、
-  // それを「DBが空」と誤認して初期作業者を add() し直し、作業者が二重登録される原因になっていた。
-  // 作業者の追加はマスター画面から行う。
   db.collection('workers').orderBy('order').onSnapshot(function(snap){
+    if (snap.empty && snap.docs.length===0 && !state._seededWorkers){
+      state._seededWorkers = true;
+      SEED_WORKERS.forEach(function(name,i){
+        db.collection('workers').add({name:name, order:i, active:true});
+      });
+    }
     state.workers = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); });
     state.ready = true;
     render();
   }, function(){ state.ready = true; render(); });
 
   db.collection('workItems').orderBy('order').onSnapshot(function(snap){
-    // サーバーから取得した結果で本当に0件のときだけ初期登録する(キャッシュ由来の0件では登録しない)
-    if (snap.empty && !snap.metadata.fromCache && !state._seededItems){
+    if (snap.empty && snap.docs.length===0 && !state._seededItems){
       state._seededItems = true;
       SEED_ITEMS.forEach(function(it,i){
         db.collection('workItems').doc(it.code).set({code:it.code, name:it.name, order:i, active:true});
@@ -2051,7 +2056,8 @@ function ensureTravelSiteList(){
   });
 }
 function unsubscribeTravelSiteDetail(){
-  [state.travelSiteDocUnsub, state.travelSitePurchasesUnsub, state.travelSiteHospitalityUnsub, state.travelSiteAllowancesUnsub].forEach(function(u){ if (u) u(); });
+  [state.travelSiteDocUnsub, state.travelSitePurchasesUnsub, state.travelSiteHospitalityUnsub, state.travelSiteAllowancesUnsub, state.travelSiteExtrasUnsub].forEach(function(u){ if (u) u(); });
+  state.travelSiteExtrasUnsub = null;
   state.travelSiteDocUnsub = null;
   state.travelSitePurchasesUnsub = null;
   state.travelSiteHospitalityUnsub = null;
@@ -2063,6 +2069,8 @@ function subscribeTravelSiteDetail(id){
   state.travelSitePurchases = [];
   state.travelSiteHospitality = [];
   state.travelSiteAllowances = [];
+  state.travelSiteExtras = [];
+  state.travelSiteEditExtraId = null;
   state.travelSiteEditPurchaseId = null;
   state.travelSiteEditHospitalityId = null;
   state.travelSiteEditAllowanceId = null;
@@ -2081,6 +2089,10 @@ function subscribeTravelSiteDetail(id){
   });
   state.travelSiteAllowancesUnsub = state.db.collection('travelSiteExpenses/'+id+'/allowances').orderBy('date').onSnapshot(function(snap){
     state.travelSiteAllowances = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); });
+    render();
+  });
+  state.travelSiteExtrasUnsub = state.db.collection('travelSiteExpenses/'+id+'/extras').orderBy('createdAt').onSnapshot(function(snap){
+    state.travelSiteExtras = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); });
     render();
   });
 }
@@ -2119,8 +2131,10 @@ function travelSiteTotals(){
   var purchaseTotal = state.travelSitePurchases.reduce(function(s,r){ return s+num(r.amount); }, 0);
   var hospitalityTotal = state.travelSiteHospitality.reduce(function(s,r){ return s+num(r.amount); }, 0);
   var allowanceTotal = state.travelSiteAllowances.reduce(function(s,r){ return s+travelAllowanceAmount(r); }, 0);
-  var ferryTotal = num(travelSiteField('ferryAmount',0));
-  var lodgingTotal = num(travelSiteField('lodgingAmount',0));
+  var ferryTotal = 0, lodgingTotal = 0;
+  travelSiteExtraRows().forEach(function(r){
+    if (r.kind === 'ferry') ferryTotal += num(r.amount); else lodgingTotal += num(r.amount);
+  });
   return {purchaseTotal:purchaseTotal, hospitalityTotal:hospitalityTotal, allowanceTotal:allowanceTotal, ferryTotal:ferryTotal, lodgingTotal:lodgingTotal, total: purchaseTotal+hospitalityTotal+allowanceTotal+ferryTotal+lodgingTotal};
 }
 function newTravelSiteSlip(){
@@ -2144,7 +2158,7 @@ function backToTravelSiteList(){
 function deleteTravelSiteSlip(id){
   if (!state.db) return;
   var base = 'travelSiteExpenses/'+id;
-  Promise.all(['purchases','hospitality','allowances'].map(function(sub){
+  Promise.all(['purchases','hospitality','allowances','extras'].map(function(sub){
     return state.db.collection(base+'/'+sub).get().then(function(snap){
       return Promise.all(snap.docs.map(function(d){ return d.ref.delete(); }));
     });
@@ -2270,16 +2284,46 @@ function renderTravelSiteDetail(){
     '</div>'
   );
 }
+var TRAVEL_EXTRA_KINDS = [['ferry','フェリー代'],['lodging','宿泊費他']];
+function travelExtraKindLabel(kind){ return kind === 'ferry' ? 'フェリー代' : '宿泊費他'; }
+// 登録済みのフェリー代・宿泊費他。旧形式(精算書ヘッダーの ferryAmount / lodgingAmount)も1件として含める
+function travelSiteExtraRows(){
+  var rows = [];
+  [['ferry','ferryAmount'],['lodging','lodgingAmount']].forEach(function(pair){
+    var v = num(travelSiteField(pair[1],0));
+    if (v) rows.push({id:'legacy:'+pair[1], kind:pair[0], amount:v, legacy:true});
+  });
+  return rows.concat(state.travelSiteExtras);
+}
 function renderTravelSiteFerryLodging(){
-  var ferry = num(travelSiteField('ferryAmount',0));
-  var lodging = num(travelSiteField('lodgingAmount',0));
+  var rows = travelSiteExtraRows();
+  var editRow = state.travelSiteEditExtraId ? state.travelSiteExtras.find(function(r){ return r.id===state.travelSiteEditExtraId; }) : null;
+  var subtotal = rows.reduce(function(s,r){ return s + num(r.amount); }, 0);
+  var rowsHtml = rows.length ? rows.map(function(r){
+    return (
+      '<div class="travel-row">' +
+        '<div class="trow-top"><span>'+travelExtraKindLabel(r.kind)+'</span><span class="trow-amount">¥'+num(r.amount).toLocaleString()+'</span></div>' +
+        '<div class="trow-btns">' +
+          (r.legacy ? '' : '<button class="btn btn-sm" data-tsxedit="'+r.id+'">編集</button>') +
+          '<button class="btn btn-sm btn-danger" data-tsxdel="'+r.id+'">削除</button>' +
+        '</div>' +
+      '</div>'
+    );
+  }).join('') : '<p class="caption">フェリー代・宿泊費他の登録はまだありません</p>';
+  var inputs = TRAVEL_EXTRA_KINDS.filter(function(k){ return !editRow || editRow.kind === k[0]; }).map(function(k){
+    var v = (editRow && editRow.kind === k[0]) ? num(editRow.amount) : 0;
+    return '<div class="field"><label>'+k[1]+'</label><input type="text" inputmode="numeric" class="num-input" data-tsx-input="'+k[0]+'" id="tsx_'+k[0]+'" value="'+formatYenInputValue(v)+'" placeholder="¥0"></div>';
+  }).join('');
   return (
     '<div class="panel">' +
-      '<div class="panel-head"><h2>フェリー代・宿泊費他</h2><span class="trow-amount mono" style="font-weight:700">¥'+(ferry+lodging).toLocaleString()+'</span></div>' +
-      '<p class="caption" style="margin-bottom:10px">この精算書全体でかかった金額を入力してください（入力すると自動で保存され、総額に加算されます）。</p>' +
-      '<div class="field-row">' +
-        '<div class="field"><label>フェリー代</label><input type="text" inputmode="numeric" class="num-input" id="tsFerryAmount" value="'+formatYenInputValue(ferry)+'" placeholder="¥0"></div>' +
-        '<div class="field"><label>宿泊費他</label><input type="text" inputmode="numeric" class="num-input" id="tsLodgingAmount" value="'+formatYenInputValue(lodging)+'" placeholder="¥0"></div>' +
+      '<div class="panel-head"><h2>フェリー代・宿泊費他</h2><span class="trow-amount mono" style="font-weight:700">¥'+subtotal.toLocaleString()+'</span></div>' +
+      '<div class="stack" style="gap:8px">'+rowsHtml+'</div>' +
+      '<hr class="divider" style="margin:12px 0">' +
+      '<p class="caption" style="margin-bottom:8px">'+(editRow ? '金額を直して「更新する」を押してください。' : '金額を入力して「追加する」を押すと登録され、総額に加算されます（どちらか一方だけの入力でも追加できます）。')+'</p>' +
+      (editRow ? inputs : '<div class="field-row">'+inputs+'</div>') +
+      '<div class="btn-row" style="margin-top:12px">' +
+        (editRow ? '<button class="btn btn-ghost" data-act="tsx-cancel">キャンセル</button>' : '') +
+        '<button class="btn btn-primary" data-act="tsx-save" style="flex:1">'+(editRow?'更新する':'追加する')+'</button>' +
       '</div>' +
     '</div>'
   );
@@ -2503,16 +2547,18 @@ function bindTravelSiteDetail(){
   });
 
   bindYenInput('tsaExtra');
-  [['tsFerryAmount','ferryAmount'],['tsLodgingAmount','lodgingAmount']].forEach(function(pair){
-    bindYenInput(pair[0]);
-    var el = document.getElementById(pair[0]);
-    if (el) el.addEventListener('change', function(){
-      var v = parseYenInput(el.value);
-      var old = num(travelSiteField(pair[1],0));
-      if (v === old) return;
-      var p = {}; p[pair[1]] = v;
-      p.total = num(travelSiteField('total',0)) - old + v; // 一覧表示用の合計も更新
-      saveTravelSiteHeader(p);
+  document.querySelectorAll('[data-tsx-input]').forEach(function(el){ bindYenInput(el.id); });
+  var xSave = document.querySelector('[data-act="tsx-save"]');
+  if (xSave) xSave.addEventListener('click', saveTravelSiteExtras);
+  var xCancel = document.querySelector('[data-act="tsx-cancel"]');
+  if (xCancel) xCancel.addEventListener('click', function(){ state.travelSiteEditExtraId=null; render(); });
+  document.querySelectorAll('[data-tsxedit]').forEach(function(el){
+    el.addEventListener('click', function(){ state.travelSiteEditExtraId = el.getAttribute('data-tsxedit'); render(); });
+  });
+  document.querySelectorAll('[data-tsxdel]').forEach(function(el){
+    el.addEventListener('click', function(){
+      var id = el.getAttribute('data-tsxdel');
+      confirmModal('削除しますか', 'この明細を削除します。', function(){ deleteTravelSiteExtra(id); });
     });
   });
   var aSave = document.querySelector('[data-act="tsa-save"]');
@@ -2605,6 +2651,58 @@ function saveTravelSiteAllowance(){
     render();
   }).catch(function(){ toast('保存に失敗しました', true); });
 }
+function saveTravelSiteExtras(){
+  if (!state.db || !state.travelSiteCurrentId) return;
+  var col = state.db.collection('travelSiteExpenses/'+state.travelSiteCurrentId+'/extras');
+  var editId = state.travelSiteEditExtraId;
+  if (editId){
+    var old = state.travelSiteExtras.find(function(r){ return r.id===editId; });
+    if (!old){ state.travelSiteEditExtraId = null; render(); return; }
+    var amount = parseYenInput((document.getElementById('tsx_'+old.kind)||{}).value);
+    if (!amount){ toast('金額を入力してください', true); return; }
+    col.doc(editId).set({amount:amount, updatedAt:Date.now()}, {merge:true}).then(function(){
+      state.travelSiteEditExtraId = null;
+      toast('更新しました');
+      saveTravelSiteHeader({total: num(travelSiteField('total',0)) - num(old.amount) + amount});
+      render();
+    }).catch(function(){ toast('保存に失敗しました', true); });
+    return;
+  }
+  var adds = [];
+  TRAVEL_EXTRA_KINDS.forEach(function(k){
+    var v = parseYenInput((document.getElementById('tsx_'+k[0])||{}).value);
+    if (v) adds.push({kind:k[0], amount:v});
+  });
+  if (!adds.length){ toast('金額を入力してください', true); return; }
+  var now = Date.now();
+  Promise.all(adds.map(function(a, i){
+    return col.add({kind:a.kind, amount:a.amount, createdAt:now+i, updatedAt:now});
+  })).then(function(){
+    var sum = adds.reduce(function(s,a){ return s + a.amount; }, 0);
+    toast('追加しました');
+    saveTravelSiteHeader({total: num(travelSiteField('total',0)) + sum});
+    render();
+  }).catch(function(){ toast('保存に失敗しました', true); });
+}
+function deleteTravelSiteExtra(id){
+  if (!state.db || !state.travelSiteCurrentId) return;
+  if (id.indexOf('legacy:') === 0){
+    // 旧形式(ヘッダーに直接入っていた金額)
+    var field = id.slice(7);
+    var oldV = num(travelSiteField(field,0));
+    var patch = {total: num(travelSiteField('total',0)) - oldV}; patch[field] = 0;
+    saveTravelSiteHeader(patch);
+    toast('削除しました');
+    return;
+  }
+  var row = state.travelSiteExtras.find(function(r){ return r.id===id; });
+  var amount = row ? num(row.amount) : 0;
+  if (state.travelSiteEditExtraId === id) state.travelSiteEditExtraId = null;
+  state.db.collection('travelSiteExpenses/'+state.travelSiteCurrentId+'/extras').doc(id).delete().then(function(){
+    toast('削除しました');
+    saveTravelSiteHeader({total: num(travelSiteField('total',0)) - amount});
+  }).catch(function(){ toast('削除に失敗しました', true); });
+}
 function deleteTravelSiteRow(kind, id){
   if (!state.db || !state.travelSiteCurrentId) return;
   var arr = kind==='purchases' ? state.travelSitePurchases : kind==='hospitality' ? state.travelSiteHospitality : state.travelSiteAllowances;
@@ -2679,11 +2777,15 @@ function exportTravelSiteExcel(){
   ws.getRow(r).values = ['項目','金額'];
   ws.getRow(r).font = {bold:true};
   headerFill(ws, r, 1, r, 2);
-  r++;
-  ws.getRow(r).values = ['フェリー代', totals.ferryTotal]; yenFmt(ws,r,2);
-  r++;
-  ws.getRow(r).values = ['宿泊費他', totals.lodgingTotal]; yenFmt(ws,r,2);
+  travelSiteExtraRows().forEach(function(row){
+    r++;
+    ws.getRow(r).values = [travelExtraKindLabel(row.kind), num(row.amount)]; yenFmt(ws,r,2);
+  });
   applyBorder(ws, flHeaderRow, 1, r, 2);
+  r++;
+  ws.getCell(r,1).value = 'フェリー代・宿泊費他計'; ws.getCell(r,1).font = {bold:true};
+  ws.getCell(r,2).value = totals.ferryTotal + totals.lodgingTotal; yenFmt(ws,r,2);
+  applyBorder(ws, r, 1, r, 2);
 
   r += 2;
   ws.getCell(r,1).value = '■購入品'; ws.getCell(r,1).font = {bold:true};
