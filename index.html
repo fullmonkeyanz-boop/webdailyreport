@@ -1208,8 +1208,119 @@ function renderSummaryView(){
           '<button class="btn" data-act="export-cutoff">20日締め集計をCSV出力</button>' +
         '</div>' +
       '</div>' +
+      renderSummaryYear(y, workers) +
     '</div>'
   );
+}
+/* ---- 暦年集計（1月〜12月） ---- */
+function yearMonthsToLoad(y){
+  // 未来の月は読み込まない（当年は今月まで）
+  var last = (y === TODAY.y) ? TODAY.m : (y > TODAY.y ? 0 : 12);
+  var ms = [];
+  for (var m=1; m<=last; m++) ms.push(m);
+  return ms;
+}
+function renderSummaryYear(y, workers){
+  var yc = state._yearCache;
+  var head = '<div class="panel-head"><h2>暦年集計（'+y+'年 1月〜12月）</h2></div>';
+  if (state.yearLoading){
+    return '<div class="panel">'+head+'<p class="caption">'+y+'年の集計を読み込んでいます…</p></div>';
+  }
+  if (!yc || yc.y !== y){
+    return (
+      '<div class="panel">' + head +
+        '<p class="caption" style="margin-bottom:10px">'+y+'年1月〜12月の暦月集計を作業者ごとに合計します。</p>' +
+        '<button class="btn btn-primary" data-act="year-load">'+y+'年の暦年集計を表示</button>' +
+      '</div>'
+    );
+  }
+  var rows = workers.map(function(w){
+    var c = yc.total[w.id];
+    if (!c) return '';
+    return '<tr><td>'+escapeHtml(w.name)+'</td><td>'+c.workDays+'</td><td>'+fmtHour(c.workHours)+'</td>' +
+      '<td>'+fmtHour(c.sums.paidLeave)+'</td><td>'+fmtHour(c.sums.late)+'</td><td>'+fmtHour(c.sums.earlyLeave)+'</td>' +
+      '<td>'+fmtHour(c.sums.absence)+'</td><td>'+fmtHour(c.sums.holidayWork)+'</td><td>'+fmtHour(c.sums.overtime)+'</td>' +
+      '<td>'+fmtHour(c.sums.travel)+'</td></tr>';
+  }).join('');
+  var lastM = yc.months.length ? yc.months[yc.months.length-1] : 0;
+  var range = (lastM && lastM < 12) ? '（1月〜'+lastM+'月の実績）' : '';
+  return (
+    '<div class="panel">' + head +
+      '<p class="caption" style="margin-bottom:10px">各月1日〜末日の合計'+range+'。勤務時間 ＝ 製番・作業内容に入力された時間の合計。</p>' +
+      '<div class="table-scroll"><table class="ledger"><thead><tr>' +
+        '<th>氏名</th><th>日数</th><th>勤務時間</th><th>有休</th><th>遅刻</th><th>早退</th><th>欠勤</th><th>休出</th><th>早出残業</th><th>往復</th>' +
+      '</tr></thead><tbody>'+rows+'</tbody></table></div>' +
+      '<div class="btn-row" style="margin-top:12px">' +
+        '<button class="btn" data-act="export-year">暦年集計をCSV出力</button>' +
+      '</div>' +
+    '</div>'
+  );
+}
+function loadYearSummary(y, manual){
+  if (state.yearLoading) return;
+  var workers = activeWorkers();
+  var months = yearMonthsToLoad(y);
+  state.yearLoading = true;
+  if (!manual) render();
+  var jobs = [];
+  workers.forEach(function(w){
+    months.forEach(function(m){ jobs.push(fetchMonthDoc(w.id, y, m)); });
+  });
+  Promise.all(jobs).then(function(docs){
+    var total = {}, byMonth = {}, k = 0;
+    workers.forEach(function(w){
+      var t = {workDays:0, workHours:0, sums:{paidLeave:0,late:0,earlyLeave:0,absence:0,overtime:0,holidayWork:0,travel:0}};
+      byMonth[w.id] = {};
+      months.forEach(function(m){
+        var c = computeCalendarMonth(docs[k++], y, m);
+        byMonth[w.id][m] = c;
+        t.workDays += c.workDays;
+        t.workHours += c.workHours;
+        Object.keys(t.sums).forEach(function(key){ t.sums[key] += num(c.sums[key]); });
+      });
+      t.workHours = round2(t.workHours);
+      Object.keys(t.sums).forEach(function(key){ t.sums[key] = round2(t.sums[key]); });
+      total[w.id] = t;
+    });
+    state._yearCache = {y:y, months:months, workers:workers, total:total, byMonth:byMonth};
+    state.yearLoading = false;
+    render();
+  }).catch(function(){
+    state.yearLoading = false;
+    toast('暦年集計の読み込みに失敗しました', true);
+    render();
+  });
+}
+function exportYearCsv(){
+  var yc = state._yearCache;
+  if (!yc){ toast('暦年集計がまだ読み込まれていません', true); return; }
+  var rows = [['対象期間', yc.y+'年1月〜12月'],[],
+    ['氏名','勤務日数','勤務時間(h)','有休(h)','遅刻(h)','早退(h)','欠勤(h)','休出(h)','早出残業(h)','往復(h)']];
+  yc.workers.forEach(function(w){
+    var c = yc.total[w.id];
+    rows.push([w.name,c.workDays,fmtHour(c.workHours),fmtHour(c.sums.paidLeave),fmtHour(c.sums.late),fmtHour(c.sums.earlyLeave),fmtHour(c.sums.absence),fmtHour(c.sums.holidayWork),fmtHour(c.sums.overtime),fmtHour(c.sums.travel)]);
+  });
+  rows.push([]);
+  rows.push(['月別勤務時間(h)']);
+  var hdr = ['氏名'];
+  for (var m=1; m<=12; m++) hdr.push(m+'月');
+  hdr.push('合計');
+  rows.push(hdr);
+  yc.workers.forEach(function(w){
+    var r = [w.name];
+    for (var m2=1; m2<=12; m2++){
+      var c2 = yc.byMonth[w.id][m2];
+      r.push(c2 ? fmtHour(c2.workHours) : '');
+    }
+    r.push(fmtHour(yc.total[w.id].workHours));
+    rows.push(r);
+  });
+  try {
+    downloadCsv('暦年集計_'+yc.y+'.csv', toCsv(rows));
+    toast('CSVをダウンロードしました');
+  } catch (e){
+    toast('出力に失敗しました', true);
+  }
 }
 function renderSummaryMonthNav(y,m,refreshing){
   return (
@@ -1254,6 +1365,7 @@ function loadSummary(y,m,manual){
 function refreshSummary(){
   ensureSummaryYM();
   loadSummary(state.summaryYM.y, state.summaryYM.m, true);
+  if (state._yearCache && state._yearCache.y === state.summaryYM.y) loadYearSummary(state.summaryYM.y, true);
 }
 
 function computeMonthDayTotals(cache, y, m){
@@ -3688,6 +3800,11 @@ function bindSummaryView(){
       render();
     });
   });
+
+  var yl = document.querySelector('[data-act="year-load"]');
+  if (yl) yl.addEventListener('click', function(){ loadYearSummary(state.summaryYM.y); });
+  var ye = document.querySelector('[data-act="export-year"]');
+  if (ye) ye.addEventListener('click', exportYearCsv);
 
   setupSummaryPullToRefresh();
 }
