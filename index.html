@@ -515,7 +515,8 @@ function compareSeiban(a, b){
   }
   return String(a).localeCompare(String(b), 'ja');
 }
-function activeWorkItems(){ return state.workItems.filter(function(w){return w.active!==false;}).sort(function(a,b){return compareSeiban(a.code, b.code) || ((a.order||0)-(b.order||0));}); }
+/* done===true は案件管理で「完了」になった製番。選択肢にもマスターの一覧にも出さない(名称は過去の集計で使うので文書は残す) */
+function activeWorkItems(){ return state.workItems.filter(function(w){return w.active!==false && w.done!==true;}).sort(function(a,b){return compareSeiban(a.code, b.code) || ((a.order||0)-(b.order||0));}); }
 
 function isHoliday(dateStr){
   var ex = state.holidayExceptions[dateStr];
@@ -1057,7 +1058,12 @@ function renderDayForm(dateStr){
   }).join('');
 
   var itemsHtml = items.map(function(it, idx){
-    var opts = '<option value="">（未選択）</option>' + itemOptions.map(function(w){
+    // 入力済みの製番が完了・無効で選択肢に無いときは、その欄にだけ残す(保存し直したときに製番が消えないように)
+    var rowOptions = itemOptions;
+    if (it.code && !itemOptions.some(function(w){ return w.code===it.code; })){
+      rowOptions = itemOptions.concat([state.workItems.find(function(w){ return w.code===it.code; }) || {code:it.code, name:''}]);
+    }
+    var opts = '<option value="">（未選択）</option>' + rowOptions.map(function(w){
       var label = itemLabelWithContractor(w);
       return '<option value="'+w.code+'" '+(it.code===w.code?'selected':'')+'>'+escapeHtml(label)+'</option>';
     }).join('');
@@ -3039,7 +3045,7 @@ function renderMasterWorkers(){
   );
 }
 function renderMasterItems(){
-  var rows = state.workItems.slice().sort(function(a,b){return (a.order||0)-(b.order||0);}).map(function(it){
+  var rows = state.workItems.filter(function(it){ return it.done!==true; }).sort(function(a,b){return (a.order||0)-(b.order||0);}).map(function(it){
     return (
       '<div class="list-row">' +
         '<span class="code" style="min-width:6ch">'+escapeHtml(it.code)+'</span>' +
@@ -3055,7 +3061,7 @@ function renderMasterItems(){
   return (
     '<div class="panel">' +
       '<div class="panel-head"><h2>作業内容マスター（製番）</h2></div>' +
-      '<p class="caption" style="margin-bottom:10px">1＝工務一般、0＝雑用、00＝前山 は初期登録済みです。</p>' +
+      '<p class="caption" style="margin-bottom:10px">1＝工務一般、0＝雑用、00＝前山 は初期登録済みです。案件管理で「完了」にした製番はここに出ません（進行中に戻すとまた出ます）。</p>' +
       '<div class="list-row" style="font-size:11px;color:var(--text-muted)">' +
         '<span style="min-width:6ch">製番</span><span style="min-width:6ch">請負会社</span><span style="flex:1">名称</span>' +
       '</div>' +
@@ -3970,7 +3976,7 @@ function bindMasterView(){
     var name = nameInput.value.trim();
     if (!code || !name) { toast('製番と名称を入力してください', true); return; }
     state.db.collection('workItems').doc(code).get().then(function(snap){
-      if (snap.exists){ toast('この製番はすでに登録されています', true); return; }
+      if (snap.exists){ toast(snap.data().done===true ? 'この製番は案件管理で完了になっています。案件管理で進行中に戻してください' : 'この製番はすでに登録されています', true); return; }
       var order = state.workItems.length ? Math.max.apply(null, state.workItems.map(function(w){return w.order||0;}))+1 : 0;
       return state.db.collection('workItems').doc(code).set({code:code, name:name, contractor:contractor, order:order, active:true}).then(function(){
         toast('追加しました'); codeInput.value=''; contractorInput.value=''; nameInput.value='';
@@ -5216,7 +5222,7 @@ function renderMasterPhoto(){
       '<textarea rows="5" data-photo-proc-list="'+g+'">'+escapeHtml(photoProcesses(g).join('\n'))+'</textarea></div>';
   }).join('');
   var items = state.workItems.slice().sort(function(a,b){ return compareSeiban(a.code,b.code) || ((a.order||0)-(b.order||0)); })
-    .filter(function(it){ return it.active !== false; })
+    .filter(function(it){ return it.active !== false && it.done !== true; })
     .map(function(it){
       return '<div class="list-row">' +
         '<span class="code" style="min-width:6ch">'+escapeHtml(it.code)+'</span>' +
