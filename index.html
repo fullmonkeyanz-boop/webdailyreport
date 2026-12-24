@@ -370,10 +370,10 @@ var TABS = [
   {id:'photo', label:'工程写真'},
   {id:'master', label:'マスター'}
 ];
-var TRAVEL_SUMMARY_OPTIONS = ['戸当り仮組','戸当り据付','扉体据付','扉体撤去','配送','納品','検査'];
+var TRAVEL_SUMMARY_OPTIONS = ['戸当り仮組','戸当り据付','扉体組立','扉体据付','扉体撤去','配送','納品','検査'];
 var TRAVEL_WORKERS = ['塩井','大須賀','樋笠正直','樋笠正道','樋笠幸三','木村勲'];
 var TRAVEL_DEFAULT_STAFF = '塩井哲也';
-var TRAVEL_SITE_WORK_CONTENT = ['撤去','組込','据付','運送','現場下見','他'];
+var TRAVEL_SITE_WORK_CONTENT = ['撤去','組込','据付','扉体組立','運送','現場下見','他'];
 var TRAVEL_SITE_STAFF_OPTIONS = ['塩井','木村勲','樋笠幸三','松村'];
 // 請負会社の略称(自動の省略ルールで決まらないもの)。元の名称 → 略称
 var CONTRACTOR_ABBR_DEFAULT = {'アクアクリエイティブ':'ｱｸｱ', 'ノヴィルパブリックワークス':'ﾉｳﾞｨﾙ'};
@@ -642,6 +642,24 @@ function initDb(){
   });
 }
 
+/* 旅費交通費マスターに選択肢を1回だけ追加する(マスターで保存済みのリストにも反映させるため)。
+   flagを記録するので、後でマスター画面から削除した選択肢が再び追加されることはない */
+function addTravelOptionOnce(db, snap, flag, adds){
+  if (!snap.exists) return;               // 未保存なら初期値(定数)に含まれている
+  var d = snap.data() || {};
+  if (d[flag] || state['_' + flag]) return;
+  state['_' + flag] = true;
+  var patch = {}; patch[flag] = true;
+  adds.forEach(function(a){
+    var list = d[a.field];
+    if (!list || list.indexOf(a.value) !== -1) return; // 未保存(初期値を使用)または登録済み
+    list = list.slice();
+    var i = list.indexOf(a.before);
+    if (i === -1) list.push(a.value); else list.splice(i, 0, a.value);
+    patch[a.field] = list;
+  });
+  db.doc('settings/travelMaster').set(patch, {merge:true});
+}
 function startListeners(db){
   if (state._listenersStarted) return;
   state._listenersStarted = true;
@@ -689,6 +707,10 @@ function startListeners(db){
       defaultStaff: TRAVEL_DEFAULT_STAFF,
       contractorAbbr: Object.assign({}, CONTRACTOR_ABBR_DEFAULT)
     }, snap.exists ? snap.data() : {});
+    addTravelOptionOnce(db, snap, 'addedDoorAssembly', [
+      {field:'summaryOptions', value:'扉体組立', before:'扉体据付'},
+      {field:'siteWorkContent', value:'扉体組立', before:'運送'}
+    ]);
     render();
   });
 
